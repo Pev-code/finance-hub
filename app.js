@@ -214,6 +214,17 @@ function processTxs(){
   });
 }
 
+// How one transaction counts toward the totals: [income, expense].
+// Internal transfers count as neither. Money received counts as income only
+// in an income category; in a spending category it is a refund and reduces
+// that category's expenses (so the expense part can be negative).
+var INCOME_CATS=new Set(["Salary","Interest & Cashback","Other"]);
+function flow(t){
+  if(INTERNAL.has(t.cat))return [0,0];
+  if(t.amt>0&&INCOME_CATS.has(t.cat))return [t.amt,0];
+  return [0,-t.amt];
+}
+
 // ===== SHARED VIEW: account filter + timeframe =====
 // One timeframe is shared by all tabs. Presets count back from the latest
 // month that has data; "custom" uses the From/To pickers.
@@ -308,13 +319,16 @@ function controls(vd,rerender,withAcct){
 // Spells out exactly what Real Income and Real Expenses include for the
 // current account view and timeframe.
 function countedCard(vd,txs,nMo){
-  var inc={},exp={},intl={},totI=0,totE=0;
+  var inc={},exp={},intl={},totI=0,totE=0,refundTot=0;
   txs.forEach(function(t){
     if(INTERNAL.has(t.cat)){
       var o=intl[t.cat]||(intl[t.cat]={inn:0,out:0});
       if(t.amt>0)o.inn+=t.amt;else o.out-=t.amt;
-    } else if(t.amt>0){inc[t.cat]=(inc[t.cat]||0)+t.amt;totI+=t.amt;}
-    else {exp[t.cat]=(exp[t.cat]||0)-t.amt;totE-=t.amt;}
+    } else {
+      var f=flow(t);
+      if(f[0]){inc[t.cat]=(inc[t.cat]||0)+f[0];totI+=f[0];}
+      else {exp[t.cat]=(exp[t.cat]||0)+f[1];totE+=f[1];if(f[1]<0)refundTot-=f[1];}
+    }
   });
   var otherAccts=vd.all.filter(function(t){return !t.isSpend&&t.month>=vd.rg.from&&t.month<=vd.rg.to;}).length;
   var acctText=cfFilter==="personal"?"Personal current account only. Joint account transactions are left out."
@@ -343,8 +357,7 @@ function countedCard(vd,txs,nMo){
   });
   var notes=["Savings Transfer, Family Transfer and Personal Transfer are treated as moving your own money, so they count as neither income nor expense."];
   notes.push("Savings and other non-current accounts are never counted"+(otherAccts?" ("+otherAccts+" transactions in this period).":"."));
-  var refunds=Object.keys(inc).filter(function(c){return c!=="Salary"&&c!=="Interest & Cashback";});
-  if(refunds.length)notes.push("Money received in a spending category (for example a refund in "+refunds[0]+") is counted as income here, not subtracted from expenses.");
+  notes.push("Refunds are subtracted from their category's expenses rather than counted as income"+(refundTot>0?" ("+fmt(refundTot)+" in this period).":".")+" Money received under Salary, Interest & Cashback or Other counts as income.");
   notes.forEach(function(n){card.appendChild(el("div",{className:"ct-note"},n));});
   return card;
 }
@@ -377,7 +390,7 @@ function renderCF(){
     m.txs.push(tx);
     if(tx.amt>0)m.income+=tx.amt;else m.expenses+=Math.abs(tx.amt);
     var isInt=INTERNAL.has(tx.cat);
-    if(!isInt){if(tx.amt>0)m.realInc+=tx.amt;else m.realExp+=Math.abs(tx.amt);}
+    var f=flow(tx);m.realInc+=f[0];m.realExp+=f[1];
     if(!m.byCat[tx.cat])m.byCat[tx.cat]=0;
     m.byCat[tx.cat]+=tx.amt;
   });
@@ -539,14 +552,11 @@ function renderMO(){
     if(!monthMap[tx.month]) monthMap[tx.month]={income:0,expenses:0,rent:0,otherExp:0};
     var m=monthMap[tx.month];
     var isInt=INTERNAL.has(tx.cat);
-    if(!isInt){
-      if(tx.amt>0) m.income+=tx.amt;
-      else {
-        m.expenses+=Math.abs(tx.amt);
-        if(tx.cat==="Rent & Housing") m.rent+=Math.abs(tx.amt);
-        else m.otherExp+=Math.abs(tx.amt);
-      }
-    }
+    var f=flow(tx);
+    m.income+=f[0];
+    m.expenses+=f[1];
+    if(tx.cat==="Rent & Housing") m.rent+=f[1];
+    else m.otherExp+=f[1];
   });
 
   var months=Object.keys(monthMap).sort();
@@ -737,13 +747,14 @@ function renderIN(){
   txs.forEach(function(t){
     if(INTERNAL.has(t.cat))return;
     var m=mm[t.month]||(mm[t.month]={inc:0,exp:0,rent:0,cat:{}});
-    if(t.amt>0){m.inc+=t.amt;return;}
-    var a=-t.amt;
+    var f=flow(t);
+    if(f[0]){m.inc+=f[0];return;}
+    var a=f[1];
     m.exp+=a;
     if(t.cat==="Rent & Housing")m.rent+=a;
     m.cat[t.cat]=(m.cat[t.cat]||0)+a;
     var k=merch[t.key]||(merch[t.key]={name:t.desc,total:0,n:0,cat:t.cat});
-    k.total+=a;k.n++;
+    k.total+=a;if(a>0)k.n++;
   });
   var months=Object.keys(mm).sort(),n=months.length;
   if(!n){
@@ -845,7 +856,7 @@ function renderIN(){
     tiles
   ));
 
-  var top=Object.keys(merch).map(function(k){return merch[k];}).sort(function(a,b){return b.total-a.total;}).slice(0,10);
+  var top=Object.keys(merch).map(function(k){return merch[k];}).filter(function(k){return k.total>0;}).sort(function(a,b){return b.total-a.total;}).slice(0,10);
   var mCard=el("div",{className:"card"},
     el("div",{className:"viz-title"},"Where the money goes"),
     el("div",{className:"viz-sub"},"Top "+top.length+" payees by total spent in this period (actual amounts)."));
