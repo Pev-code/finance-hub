@@ -1,0 +1,4 @@
+# Personal data must never be committed: this repo is public.
+finance-hub-backup-*.json
+*private-keywords*.json
+*.csv
