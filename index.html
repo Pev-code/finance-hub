@@ -116,6 +116,33 @@ button { font-family: inherit; cursor: pointer; }
   .mo-row { grid-template-columns:60px 1fr 70px 70px; font-size:12px; }
   .mo-row .mo-cum { display:none; }
 }
+.tab { padding:10px 14px; }
+.rg-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:20px; font-size:13px; color:var(--muted); }
+.rg-select { background:#151b29; color:var(--fg); border:1px solid var(--border); border-radius:8px;
+  padding:6px 8px; font-family:inherit; font-size:16px; }
+.rg-step { background:var(--surface); color:var(--fg2); border:1px solid var(--border); border-radius:8px;
+  width:36px; height:36px; font-size:16px; }
+.rg-step:disabled { opacity:.35; }
+.ct-h { font-size:12px; color:var(--fg2); text-transform:uppercase; letter-spacing:.6px; margin:14px 0 6px; display:flex; justify-content:space-between; }
+.ct-row { display:flex; justify-content:space-between; gap:12px; font-size:13px; padding:3px 0; color:var(--fg2); }
+.ct-row span:last-child, .ct-h span:last-child { font-family:'Space Mono',monospace; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.ct-note { font-size:12px; color:var(--muted); line-height:1.5; margin-top:8px; }
+.viz-title { font-size:15px; font-weight:600; margin-bottom:2px; }
+.viz-sub { font-size:12px; color:var(--muted); margin-bottom:10px; }
+.viz-readout { font-size:12px; color:var(--fg2); min-height:18px; margin-bottom:6px; font-variant-numeric:tabular-nums; }
+.viz-legend { display:flex; gap:14px; font-size:12px; color:var(--fg2); margin-bottom:6px; }
+.viz-legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; }
+.viz-list { margin:0; padding-left:18px; font-size:14px; line-height:1.6; color:var(--fg); }
+.viz-list li { margin-bottom:6px; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(128px,1fr)); gap:10px; }
+.tile { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:12px; min-width:0; }
+.tile-name { font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tile-val { font-family:'Space Mono',monospace; font-size:15px; font-weight:700; margin:2px 0 8px; }
+.tile-val small { font-family:'DM Sans',sans-serif; font-size:11px; font-weight:400; color:var(--muted); }
+.spark { display:flex; align-items:flex-end; gap:2px; height:44px; border-bottom:1px solid rgba(255,255,255,.2); }
+.spark div { flex:1; min-width:2px; border-radius:2px 2px 0 0; background:#3987e5; opacity:.55; }
+.spark div:last-child { opacity:1; }
+.tile-foot { font-size:11px; color:var(--muted); margin-top:6px; }
 .backup-row { display:flex; justify-content:center; gap:6px; padding-top:8px; }
 </style>
 </head>
@@ -125,9 +152,11 @@ button { font-family: inherit; cursor: pointer; }
   <div class="tabs">
     <button class="tab active" data-tab="cashflow">Cash Flow</button>
     <button class="tab" data-tab="monthly">Monthly</button>
+    <button class="tab" data-tab="insights">Insights</button>
   </div>
   <div id="cashflow-view"></div>
   <div id="monthly-view" hidden></div>
+  <div id="insights-view" hidden></div>
   <div class="backup-row">
     <button class="btn-sm" id="export-btn">↓ Export backup</button>
     <button class="btn-sm" id="import-btn">↑ Import backup</button>

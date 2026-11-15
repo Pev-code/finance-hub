@@ -214,6 +214,141 @@ function processTxs(){
   });
 }
 
+// ===== SHARED VIEW: account filter + timeframe =====
+// One timeframe is shared by all tabs. Presets count back from the latest
+// month that has data; "custom" uses the From/To pickers.
+var rgPreset="all", rgFrom=null, rgTo=null, cfShowInfo=false;
+var PRESETS=[["all","All"],["1","Latest month"],["3","3 months"],["6","6 months"],["12","12 months"],["ytd","This year"]];
+
+function addMonths(m,n){
+  var y=parseInt(m.slice(0,4)),mo=parseInt(m.slice(5,7))-1+n;
+  y+=Math.floor(mo/12);mo=((mo%12)+12)%12;
+  return y+"-"+(mo<9?"0":"")+(mo+1);
+}
+function resolveRange(months){
+  if(!months.length)return {from:"0000-00",to:"9999-99"};
+  var first=months[0],last=months[months.length-1],from=first,to=last;
+  if(rgPreset==="custom"&&months.indexOf(rgFrom)>=0&&months.indexOf(rgTo)>=0){from=rgFrom;to=rgTo;}
+  else if(rgPreset==="ytd")from=last.slice(0,4)+"-01";
+  else if(rgPreset!=="all"&&rgPreset!=="custom")from=addMonths(last,-((parseInt(rgPreset)||1)-1));
+  // Snap the start to the first month that actually has data.
+  from=months.filter(function(m){return m>=from;})[0]||last;
+  return {from:from,to:to};
+}
+function viewData(useAcct){
+  var all=processTxs();
+  var spend=all.filter(function(t){return t.isSpend;});
+  var seen={},months=[];
+  spend.forEach(function(t){if(!seen[t.month]){seen[t.month]=1;months.push(t.month);}});
+  months.sort();
+  var rg=resolveRange(months);
+  var txs=spend.filter(function(t){return t.month>=rg.from&&t.month<=rg.to;});
+  if(useAcct&&cfFilter==="personal")txs=txs.filter(function(t){return t.acct==="Current";});
+  else if(useAcct&&cfFilter==="joint")txs=txs.filter(function(t){return t.acct==="Joint Current";});
+  return {all:all,months:months,rg:rg,txs:txs};
+}
+// Average monthly rent over ALL uploaded months, not just the selected
+// timeframe: cheques land every other month, so a short window would
+// otherwise show double rent or none at all.
+function avgRentAll(vd,useAcct){
+  var tot=0;
+  vd.all.forEach(function(t){
+    if(!t.isSpend||t.amt>=0||t.cat!=="Rent & Housing")return;
+    if(useAcct&&cfFilter==="personal"&&t.acct!=="Current")return;
+    if(useAcct&&cfFilter==="joint"&&t.acct!=="Joint Current")return;
+    tot-=t.amt;
+  });
+  return vd.months.length?tot/vd.months.length:0;
+}
+function periodLabel(rg){return rg.from===rg.to?fmtMonth(rg.from):fmtMonth(rg.from)+" to "+fmtMonth(rg.to);}
+
+function controls(vd,rerender,withAcct){
+  var box=el("div");
+  if(withAcct){
+    var filterRow=el("div",{className:"filter-row"});
+    ["all","personal","joint"].forEach(function(f){
+      var label=f==="all"?"All Accounts":f==="personal"?"Personal":"Joint";
+      filterRow.appendChild(el("button",{className:"month-chip"+(cfFilter===f?" active":""),onclick:function(){cfFilter=f;rerender();}},label));
+    });
+    box.appendChild(filterRow);
+  }
+  var months=vd.months,rg=vd.rg;
+  if(!months.length)return box;
+  var pRow=el("div",{className:"filter-row",style:{marginBottom:"8px"}});
+  PRESETS.forEach(function(p){
+    pRow.appendChild(el("button",{className:"month-chip"+(rgPreset===p[0]?" active":""),onclick:function(){rgPreset=p[0];rerender();}},p[1]));
+  });
+  box.appendChild(pRow);
+
+  function setCustom(from,to){
+    if(from>to){var t=from;from=to;to=t;}
+    rgPreset="custom";rgFrom=from;rgTo=to;rerender();
+  }
+  function picker(cur,onpick){
+    var s=el("select",{className:"rg-select",onchange:function(e){onpick(e.target.value);}});
+    months.forEach(function(m){s.appendChild(el("option",{value:m},fmtMonth(m)));});
+    s.value=cur;
+    return s;
+  }
+  var iF=months.indexOf(rg.from),iT=months.indexOf(rg.to);
+  var prev=el("button",{className:"rg-step",onclick:function(){setCustom(months[iF-1],months[iT-1]);}},"‹");
+  var next=el("button",{className:"rg-step",onclick:function(){setCustom(months[iF+1],months[iT+1]);}},"›");
+  prev.disabled=iF<=0;next.disabled=iT>=months.length-1;
+  prev.setAttribute("aria-label","Earlier");next.setAttribute("aria-label","Later");
+  box.appendChild(el("div",{className:"rg-row"},
+    prev,
+    picker(rg.from,function(v){setCustom(v,rg.to);}),
+    "to",
+    picker(rg.to,function(v){setCustom(rg.from,v);}),
+    next
+  ));
+  return box;
+}
+
+// Spells out exactly what Real Income and Real Expenses include for the
+// current account view and timeframe.
+function countedCard(vd,txs,nMo){
+  var inc={},exp={},intl={},totI=0,totE=0;
+  txs.forEach(function(t){
+    if(INTERNAL.has(t.cat)){
+      var o=intl[t.cat]||(intl[t.cat]={inn:0,out:0});
+      if(t.amt>0)o.inn+=t.amt;else o.out-=t.amt;
+    } else if(t.amt>0){inc[t.cat]=(inc[t.cat]||0)+t.amt;totI+=t.amt;}
+    else {exp[t.cat]=(exp[t.cat]||0)-t.amt;totE-=t.amt;}
+  });
+  var otherAccts=vd.all.filter(function(t){return !t.isSpend&&t.month>=vd.rg.from&&t.month<=vd.rg.to;}).length;
+  var acctText=cfFilter==="personal"?"Personal current account only. Joint account transactions are left out."
+    :cfFilter==="joint"?"Joint current account only. Personal account transactions are left out."
+    :"Both current accounts: personal and joint.";
+  var card=el("div",{className:"card"});
+  card.appendChild(el("div",{className:"ct-row"},el("span",null,"Accounts"),el("span",{style:{fontFamily:"inherit",whiteSpace:"normal",textAlign:"right"}},acctText)));
+  card.appendChild(el("div",{className:"ct-row"},el("span",null,"Period"),el("span",{style:{fontFamily:"inherit",whiteSpace:"normal",textAlign:"right"}},periodLabel(vd.rg)+" ("+nMo+(nMo===1?" month":" months")+" with data)")));
+
+  function section(title,total,map){
+    card.appendChild(el("div",{className:"ct-h"},el("span",null,title),el("span",null,fmt(total))));
+    var keys=Object.keys(map).sort(function(a,b){return map[b]-map[a];});
+    if(!keys.length)card.appendChild(el("div",{className:"ct-note"},"Nothing in this period."));
+    keys.forEach(function(c){
+      card.appendChild(el("div",{className:"ct-row"},el("span",null,(CATS[c]||CATS["Other"]).icon+" "+c),el("span",null,fmt(map[c]))));
+    });
+  }
+  section("Real income = money in",totI,inc);
+  section("Real expenses = money out",totE,exp);
+
+  card.appendChild(el("div",{className:"ct-h"},el("span",null,"Not counted: internal transfers"),el("span",null,"")));
+  var ik=Object.keys(intl);
+  if(!ik.length)card.appendChild(el("div",{className:"ct-note"},"None in this period."));
+  ik.forEach(function(c){
+    card.appendChild(el("div",{className:"ct-row"},el("span",null,(CATS[c]||CATS["Other"]).icon+" "+c),el("span",null,"in "+fmt(intl[c].inn)+" / out "+fmt(intl[c].out))));
+  });
+  var notes=["Savings Transfer, Family Transfer and Personal Transfer are treated as moving your own money, so they count as neither income nor expense."];
+  notes.push("Savings and other non-current accounts are never counted"+(otherAccts?" ("+otherAccts+" transactions in this period).":"."));
+  var refunds=Object.keys(inc).filter(function(c){return c!=="Salary"&&c!=="Interest & Cashback";});
+  if(refunds.length)notes.push("Money received in a spending category (for example a refund in "+refunds[0]+") is counted as income here, not subtracted from expenses.");
+  notes.forEach(function(n){card.appendChild(el("div",{className:"ct-note"},n));});
+  return card;
+}
+
 function renderCF(){
   var root=document.getElementById("cashflow-view");
   root.innerHTML="";
@@ -228,10 +363,8 @@ function renderCF(){
     ));
     return;
   }
-  var allTxs=processTxs();
-  var txs=allTxs.filter(function(t){return t.isSpend;});
-  if(cfFilter==="personal")txs=txs.filter(function(t){return t.acct==="Current";});
-  else if(cfFilter==="joint")txs=txs.filter(function(t){return t.acct==="Joint Current";});
+  var vd=viewData(true);
+  var allTxs=vd.all, txs=vd.txs;
 
   var months=[]; var seen={};
   txs.forEach(function(t){if(!seen[t.month]){seen[t.month]=1;months.push(t.month);}});
@@ -255,10 +388,7 @@ function renderCF(){
     Object.entries(m.byCat).forEach(function(e){totCat[e[0]]=(totCat[e[0]]||0)+e[1];});
   });
 
-  var cur=(cfMonth&&monthMap[cfMonth])?cfMonth:null;
-  var dCat=cur?monthMap[cur].byCat:totCat;
-  var dInc=cur?monthMap[cur].realInc:totInc;
-  var dExp=cur?monthMap[cur].realExp:totExp;
+  var dCat=totCat,dInc=totInc,dExp=totExp;
   var dNet=dInc-dExp;
   var saveRate=dInc>0?((dNet/dInc)*100).toFixed(1):"0";
 
@@ -278,28 +408,17 @@ function renderCF(){
     )
   ));
 
-  var filterRow=el("div",{className:"filter-row"});
-  ["all","personal","joint"].forEach(function(f){
-    var label=f==="all"?"All Accounts":f==="personal"?"Personal":"Joint";
-    filterRow.appendChild(el("button",{className:"month-chip"+(cfFilter===f?" active":""),onclick:function(){cfFilter=f;cfMonth=null;renderCF();}},label));
-  });
-  root.appendChild(filterRow);
-
-  if(months.length>0){
-    var mRow=el("div",{className:"filter-row",style:{marginBottom:"20px"}});
-    mRow.appendChild(el("button",{className:"month-chip"+(cur===null?" active":""),onclick:function(){cfMonth=null;renderCF();}},"All"));
-    months.forEach(function(m){
-      mRow.appendChild(el("button",{className:"month-chip"+(cur===m?" active":""),onclick:function(){cfMonth=m;renderCF();}},fmtMonth(m)));
-    });
-    root.appendChild(mRow);
-  }
+  root.appendChild(controls(vd,renderCF,true));
 
   root.appendChild(el("div",{className:"stat-row"},
     el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Income"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(dInc)+" AED")),
     el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Expenses"),el("div",{className:"stat-val",style:{color:"var(--red)"}},fmt(dExp)+" AED")),
-    el("div",{className:"stat"},el("div",{className:"stat-label"},cur?"Net":"Net (avg/mo)"),el("div",{className:"stat-val",style:{color:dNet>=0?"var(--green)":"var(--red)"}},fmt(cur?dNet:nMo>0?dNet/nMo:0)+" AED")),
+    el("div",{className:"stat"},el("div",{className:"stat-label"},nMo>1?"Net (avg/mo)":"Net"),el("div",{className:"stat-val",style:{color:dNet>=0?"var(--green)":"var(--red)"}},fmt(nMo>1?dNet/nMo:dNet)+" AED")),
     el("div",{className:"stat"},el("div",{className:"stat-label"},"Savings Rate"),el("div",{className:"stat-val"},saveRate+"%"))
   ));
+  root.appendChild(el("button",{className:"btn-sm",style:{marginBottom:"16px"},onclick:function(){cfShowInfo=!cfShowInfo;renderCF();}},
+    (cfShowInfo?"▾":"▸")+" What's counted in these numbers"));
+  if(cfShowInfo)root.appendChild(countedCard(vd,txs,nMo));
 
   var catEntries=Object.entries(dCat);
   var expCats=catEntries.filter(function(e){return e[1]<0&&!INTERNAL.has(e[0]);}).sort(function(a,b){return a[1]-b[1];});
@@ -337,7 +456,7 @@ function renderCF(){
   }
 
   // Transactions
-  var showTxs=cur?monthMap[cur].txs:txs;
+  var showTxs=txs;
   if(cfCatFilter) showTxs=showTxs.filter(function(t){return t.cat===cfCatFilter;});
   var txCard=el("div",{className:"card"});
   if(cfCatFilter){
@@ -411,8 +530,8 @@ function renderMO(){
     ));
     return;
   }
-  var allTxs=processTxs();
-  var txs=allTxs.filter(function(t){return t.isSpend;});
+  var vd=viewData(false);
+  var txs=vd.txs;
 
   // Build monthly data
   var monthMap={};
@@ -439,14 +558,13 @@ function renderMO(){
   }
 
   // Calculate smoothed rent (average rent per month across all months)
-  var totalRent=0;
-  months.forEach(function(m){totalRent+=monthMap[m].rent;});
-  var avgRent=months.length>0?totalRent/months.length:0;
+  var avgRent=avgRentAll(vd,false);
 
   root.appendChild(el("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:"12px",marginBottom:"16px"}},
     el("h1",{style:{fontFamily:"'Space Mono',monospace",fontSize:"20px",letterSpacing:"-.5px"}},"\u{1F4C5} Monthly Overview"),
     el("div",null)
   ));
+  root.appendChild(controls(vd,renderMO,false));
 
   // Smooth toggle
   var toggleRow=el("div",{className:"mo-toggle"});
@@ -519,6 +637,237 @@ function renderMO(){
   root.appendChild(table);
 }
 
+// ===== INSIGHTS =====
+// Chart colours were checked for colour-blind separation on the card surface.
+// Green/red (used for text elsewhere) failed that check, so charts use
+// blue = income / saved, orange = spending, red = overspent.
+var VIZ={inc:"#3987e5",exp:"#d95926",neg:"#e66767",grid:"rgba(255,255,255,.07)",axis:"rgba(255,255,255,.22)",ink:"#94a3b8"};
+var SVGNS="http://www.w3.org/2000/svg";
+function sv(tag,attrs,text){
+  var e=document.createElementNS(SVGNS,tag);
+  for(var k in attrs)e.setAttribute(k,attrs[k]);
+  if(text!=null)e.textContent=text;
+  return e;
+}
+function fmtK(n){
+  var a=Math.abs(n),s=n<0?"-":"";
+  if(a>=1e6)return s+(a/1e6).toFixed(1)+"M";
+  if(a>=1000)return s+(a/1000).toFixed(a>=10000?0:1)+"k";
+  return s+Math.round(a);
+}
+function niceMax(v){
+  if(v<=0)return 1;
+  var p=Math.pow(10,Math.floor(Math.log10(v))),f=v/p;
+  return (f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*p;
+}
+
+// Vertical bars by month. o = {months, width, series:[{name,color,negColor,values}], readout(i), idle}
+function barChart(o){
+  var W=o.width,H=190,L=38,R=4,T=8,B=22,n=o.months.length,ns=o.series.length;
+  var max=0,min=0;
+  o.series.forEach(function(s){s.values.forEach(function(v){if(v>max)max=v;if(v<min)min=v;});});
+  var top=niceMax(max),bot=min<0?-niceMax(-min):0,ph=H-T-B;
+  function y(v){return T+(top-v)/(top-bot)*ph;}
+  var box=el("div");
+  if(ns>1){
+    var lg=el("div",{className:"viz-legend"});
+    o.series.forEach(function(s){lg.appendChild(el("span",null,el("i",{style:{background:s.color}}),s.name));});
+    box.appendChild(lg);
+  }
+  var readout=el("div",{className:"viz-readout"},o.idle);
+  box.appendChild(readout);
+  var svg=sv("svg",{viewBox:"0 0 "+W+" "+H,width:W,height:H,role:"img"});
+  svg.style.display="block";svg.style.maxWidth="100%";svg.style.touchAction="pan-y";
+  var ticks=[0,top/2,top];if(bot<0)ticks.unshift(bot);
+  ticks.forEach(function(t){
+    svg.appendChild(sv("line",{x1:L,x2:W-R,y1:y(t),y2:y(t),stroke:t===0?VIZ.axis:VIZ.grid,"stroke-width":1}));
+    svg.appendChild(sv("text",{x:L-6,y:y(t)+3.5,"text-anchor":"end",fill:VIZ.ink,"font-size":10},fmtK(t)));
+  });
+  var band=(W-L-R)/n,gap=ns>1?2:0;
+  var bw=Math.max(2,Math.min(22,(band*0.72-(ns-1)*gap)/ns)),gw=ns*bw+(ns-1)*gap;
+  var step=Math.max(1,Math.ceil(n/Math.max(1,Math.floor((W-L-R)/46))));
+  var hi=sv("rect",{x:0,y:T,width:band,height:ph,fill:"rgba(255,255,255,.06)",rx:4,visibility:"hidden"});
+  svg.appendChild(hi);
+  o.months.forEach(function(m,i){
+    var gx=L+i*band+(band-gw)/2;
+    o.series.forEach(function(s,si){
+      var v=s.values[i];if(!v)return;
+      var x=gx+si*(bw+gap),y0=y(0),y1=y(v),r=Math.min(3,bw/2,Math.abs(y1-y0)),d;
+      if(v>0)d="M"+x+","+y0+"V"+(y1+r)+"Q"+x+","+y1+" "+(x+r)+","+y1+"H"+(x+bw-r)+"Q"+(x+bw)+","+y1+" "+(x+bw)+","+(y1+r)+"V"+y0+"Z";
+      else d="M"+x+","+y0+"V"+(y1-r)+"Q"+x+","+y1+" "+(x+r)+","+y1+"H"+(x+bw-r)+"Q"+(x+bw)+","+y1+" "+(x+bw)+","+(y1-r)+"V"+y0+"Z";
+      svg.appendChild(sv("path",{d:d,fill:v<0&&s.negColor?s.negColor:s.color}));
+    });
+    if(i%step===0){
+      var lbl=MNAMES[parseInt(m.slice(5,7))-1]+((i===0||m.slice(5,7)==="01")?" '"+m.slice(2,4):"");
+      svg.appendChild(sv("text",{x:L+i*band+band/2,y:H-6,"text-anchor":"middle",fill:VIZ.ink,"font-size":10},lbl));
+    }
+    var hit=sv("rect",{x:L+i*band,y:0,width:band,height:H,fill:"transparent"});
+    function show(){hi.setAttribute("x",L+i*band);hi.setAttribute("visibility","visible");readout.textContent=o.readout(i);}
+    hit.addEventListener("pointerenter",show);
+    hit.addEventListener("click",show);
+    svg.appendChild(hit);
+  });
+  svg.addEventListener("pointerleave",function(e){
+    if(e.pointerType==="mouse"){hi.setAttribute("visibility","hidden");readout.textContent=o.idle;}
+  });
+  box.appendChild(svg);
+  return box;
+}
+
+function renderIN(){
+  var root=document.getElementById("insights-view");
+  root.innerHTML="";
+  if(!cfData){
+    root.appendChild(el("div",{className:"empty",style:{padding:"40px"}},
+      el("div",{className:"empty-icon"},"\u{1F4CA}"),
+      el("p",{style:{color:"var(--muted)"}},"Upload a CSV in the Cash Flow tab first.")
+    ));
+    return;
+  }
+  var vd=viewData(true),txs=vd.txs;
+  root.appendChild(el("h1",{style:{fontFamily:"'Space Mono',monospace",fontSize:"20px",letterSpacing:"-.5px",marginBottom:"16px"}},"\u{1F4A1} Insights"));
+  root.appendChild(controls(vd,renderIN,true));
+  var toggleRow=el("div",{className:"mo-toggle"});
+  toggleRow.appendChild(el("button",{className:"month-chip"+(moSmooth?" active":""),onclick:function(){moSmooth=true;renderIN();}},"Rent smoothed"));
+  toggleRow.appendChild(el("button",{className:"month-chip"+(!moSmooth?" active":""),onclick:function(){moSmooth=false;renderIN();}},"Actual"));
+  root.appendChild(toggleRow);
+
+  // Per-month totals, using the same rules as Real Income / Real Expenses.
+  var mm={},merch={};
+  txs.forEach(function(t){
+    if(INTERNAL.has(t.cat))return;
+    var m=mm[t.month]||(mm[t.month]={inc:0,exp:0,rent:0,cat:{}});
+    if(t.amt>0){m.inc+=t.amt;return;}
+    var a=-t.amt;
+    m.exp+=a;
+    if(t.cat==="Rent & Housing")m.rent+=a;
+    m.cat[t.cat]=(m.cat[t.cat]||0)+a;
+    var k=merch[t.key]||(merch[t.key]={name:t.desc,total:0,n:0,cat:t.cat});
+    k.total+=a;k.n++;
+  });
+  var months=Object.keys(mm).sort(),n=months.length;
+  if(!n){
+    root.appendChild(el("div",{className:"card"},el("p",{style:{color:"var(--muted)",fontSize:"14px"}},"No income or spending for this account in the selected period.")));
+    return;
+  }
+  var avgRent=avgRentAll(vd,true);
+  // With smoothing on, each month carries the average rent instead of the cheque that landed in it.
+  function catVal(m,c){return moSmooth&&c==="Rent & Housing"?avgRent:(mm[m].cat[c]||0);}
+  var inc=months.map(function(m){return mm[m].inc;});
+  var exp=months.map(function(m){return moSmooth?mm[m].exp-mm[m].rent+avgRent:mm[m].exp;});
+  var net=months.map(function(m,i){return inc[i]-exp[i];});
+  function sum(a){return a.reduce(function(s,v){return s+v;},0);}
+  var tInc=sum(inc),tExp=sum(exp),tNet=tInc-tExp;
+  var catTot={};
+  months.forEach(function(m){Object.keys(mm[m].cat).forEach(function(c){catTot[c]=(catTot[c]||0)+mm[m].cat[c];});});
+  if(moSmooth&&avgRent>0)catTot["Rent & Housing"]=avgRent*n;
+  var cats=Object.keys(catTot).sort(function(a,b){return catTot[b]-catTot[a];});
+  var last=months[n-1];
+
+  // Headline sentences
+  var lines=[];
+  if(tInc>0){
+    lines.push(tNet>=0
+      ?"You kept "+fmt(tNet)+" AED of "+fmt(tInc)+" AED income, a savings rate of "+(tNet/tInc*100).toFixed(0)+"%."
+      :"You spent "+fmt(-tNet)+" AED more than the "+fmt(tInc)+" AED you earned.");
+  }
+  if(cats.length&&tExp>0)lines.push("Biggest spending category: "+cats[0]+", "+fmt(catTot[cats[0]])+" AED ("+(catTot[cats[0]]/tExp*100).toFixed(0)+"% of spending).");
+  if(n>=3){
+    var up=null,down=null;
+    cats.forEach(function(c){
+      if(c==="Rent & Housing")return;
+      // Only compare categories you spend on regularly; a one-off flight is not a "usual".
+      var seenIn=months.slice(0,n-1).filter(function(m){return mm[m].cat[c]>0;}).length;
+      if(seenIn<Math.ceil((n-1)/2))return;
+      var prior=sum(months.slice(0,n-1).map(function(m){return mm[m].cat[c]||0;}))/(n-1);
+      var d=(mm[last].cat[c]||0)-prior;
+      if(prior>0&&(!up||d>up.d))up={c:c,d:d,prior:prior};
+      if(prior>0&&(!down||d<down.d))down={c:c,d:d,prior:prior};
+    });
+    if(up&&up.d>0)lines.push(fmtMonth(last)+": "+up.c+" was "+fmt(up.prior+up.d)+" AED, "+(up.d/up.prior*100).toFixed(0)+"% above your usual "+fmt(up.prior)+".");
+    if(down&&down.d<0)lines.push(fmtMonth(last)+": "+down.c+" was "+fmt(down.prior+down.d)+" AED, "+(-down.d/down.prior*100).toFixed(0)+"% below your usual "+fmt(down.prior)+".");
+    var best=0,worst=0;
+    net.forEach(function(v,i){if(v>net[best])best=i;if(v<net[worst])worst=i;});
+    if(best!==worst)lines.push("Best month: "+fmtMonth(months[best])+" ("+(net[best]>=0?"saved ":"overspent ")+fmt(Math.abs(net[best]))+"). Toughest: "+fmtMonth(months[worst])+" ("+(net[worst]>=0?"saved ":"overspent ")+fmt(Math.abs(net[worst]))+").");
+  }
+  var hl=el("div",{className:"card"},el("div",{className:"viz-title"},"In short"),el("div",{className:"viz-sub"},periodLabel(vd.rg)));
+  var ul=el("ul",{className:"viz-list"});
+  lines.forEach(function(l){ul.appendChild(el("li",null,l));});
+  hl.appendChild(ul);
+  root.appendChild(hl);
+
+  var W=Math.max(240,root.clientWidth-42);
+  var smoothNote=moSmooth?" Rent is spread evenly ("+fmt(avgRent)+"/mo, averaged over all uploaded months).":"";
+
+  root.appendChild(el("div",{className:"card"},
+    el("div",{className:"viz-title"},"Income vs spending"),
+    el("div",{className:"viz-sub"},"AED per month. Tap a month for its figures."+smoothNote),
+    barChart({months:months,width:W,
+      series:[{name:"Income",color:VIZ.inc,values:inc},{name:"Spending",color:VIZ.exp,values:exp}],
+      idle:"Average: income "+fmt(tInc/n)+", spending "+fmt(tExp/n)+" per month",
+      readout:function(i){return fmtMonth(months[i])+": income "+fmt(inc[i])+", spending "+fmt(exp[i]);}})
+  ));
+
+  root.appendChild(el("div",{className:"card"},
+    el("div",{className:"viz-title"},"Saved each month"),
+    el("div",{className:"viz-sub"},"Income minus spending. Above the line you saved, below it you overspent."+smoothNote),
+    barChart({months:months,width:W,
+      series:[{name:"Saved",color:VIZ.inc,negColor:VIZ.neg,values:net}],
+      idle:"Average: "+(tNet>=0?"saved ":"overspent ")+fmt(Math.abs(tNet/n))+" per month",
+      readout:function(i){
+        return fmtMonth(months[i])+": "+(net[i]>=0?"saved ":"overspent ")+fmt(Math.abs(net[i]))+(inc[i]>0?" ("+(net[i]/inc[i]*100).toFixed(0)+"% of income)":"");
+      }})
+  ));
+
+  // Small multiples: one tile per category, each scaled to its own tallest month.
+  var tiles=el("div",{className:"tiles"});
+  cats.slice(0,8).forEach(function(c){
+    var vals=months.map(function(m){return catVal(m,c);});
+    var mx=Math.max.apply(null,vals)||1,avg=sum(vals)/n,lastV=vals[n-1];
+    var spark=el("div",{className:"spark"});
+    vals.forEach(function(v,i){
+      var b=el("div",{style:{height:Math.max(v>0?4:0,v/mx*100)+"%"}});
+      b.title=fmtMonth(months[i])+": "+fmt(v);
+      spark.appendChild(b);
+    });
+    var diff=avg>0?(lastV-avg)/avg*100:0;
+    var foot=n>1?fmtMonth(last)+": "+fmt(lastV)+(Math.abs(diff)>=1?" ("+(diff>0?"▲ ":"▼ ")+Math.abs(diff).toFixed(0)+"% vs avg)":""):fmtMonth(last);
+    tiles.appendChild(el("div",{className:"tile"},
+      el("div",{className:"tile-name"},(CATS[c]||CATS["Other"]).icon+" "+c),
+      el("div",{className:"tile-val"},fmt(avg)," ",el("small",null,"/mo")),
+      spark,
+      el("div",{className:"tile-foot"},foot)
+    ));
+  });
+  root.appendChild(el("div",{className:"card"},
+    el("div",{className:"viz-title"},"Spending by category over time"),
+    el("div",{className:"viz-sub"},"One bar per month, latest month brightest. Each tile is scaled to its own tallest month, so compare shapes, not heights across tiles."),
+    tiles
+  ));
+
+  var top=Object.keys(merch).map(function(k){return merch[k];}).sort(function(a,b){return b.total-a.total;}).slice(0,10);
+  var mCard=el("div",{className:"card"},
+    el("div",{className:"viz-title"},"Where the money goes"),
+    el("div",{className:"viz-sub"},"Top "+top.length+" payees by total spent in this period (actual amounts)."));
+  var mMax=top.length?top[0].total:1;
+  top.forEach(function(k){
+    mCard.appendChild(el("div",{className:"bar-row",style:{cursor:"default"}},
+      el("div",{className:"bar-icon"},(CATS[k.cat]||CATS["Other"]).icon),
+      el("div",{className:"bar-name"},k.name),
+      el("div",{className:"bar-track",style:{minWidth:"24px"}},el("div",{className:"bar-fill",style:{width:(k.total/mMax*100)+"%",background:VIZ.exp}})),
+      el("div",{className:"bar-val",style:{color:"var(--fg)"}},fmt(k.total)),
+      el("div",{style:{color:"var(--muted)",fontSize:"11px",flexShrink:"0",width:"26px",textAlign:"right"}},"×"+k.n)
+    ));
+  });
+  root.appendChild(mCard);
+}
+var inResize=null;
+window.addEventListener("resize",function(){
+  if(document.getElementById("insights-view").hidden)return;
+  if(inResize)clearTimeout(inResize);
+  inResize=setTimeout(renderIN,150);
+});
+
 // ===== TABS =====
 document.querySelectorAll(".tab").forEach(function(tab){
   tab.addEventListener("click",function(){
@@ -527,7 +876,10 @@ document.querySelectorAll(".tab").forEach(function(tab){
     var t=tab.getAttribute("data-tab");
     document.getElementById("cashflow-view").hidden=(t!=="cashflow");
     document.getElementById("monthly-view").hidden=(t!=="monthly");
+    document.getElementById("insights-view").hidden=(t!=="insights");
+    if(t==="cashflow") renderCF();
     if(t==="monthly") renderMO();
+    if(t==="insights") renderIN();
   });
 });
 
@@ -587,6 +939,7 @@ importFile.onchange=function(){
     }
     renderCF();
     if(!document.getElementById("monthly-view").hidden)renderMO();
+    if(!document.getElementById("insights-view").hidden)renderIN();
     backupMsg("Restored: "+parts.join(", ")+".");
   };
   reader.readAsText(f);

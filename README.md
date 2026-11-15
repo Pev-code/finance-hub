@@ -4,6 +4,8 @@ A personal finance dashboard that runs entirely in the browser. Upload a WIO ban
 
 Moving a transaction to another category can apply to all similar transactions (same description once numbers are ignored). That choice is saved as a rule and applies to past transactions and every future upload.
 
+One timeframe selector (presets or a custom from/to month) is shared by all tabs. "What's counted in these numbers" on the Cash Flow tab lists exactly which categories make up Real Income and Real Expenses for the current account view and timeframe. The Insights tab charts income vs spending, monthly savings, per-category trends and top payees.
+
 Only six CSV columns are stored (date, amount, reference, description, transaction type, account type). IBAN, account number, card number and balance are dropped at import.
 
 No backend, no accounts, no build step. Data is stored in IndexedDB on the device and never leaves it.
