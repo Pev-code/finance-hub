@@ -415,7 +415,7 @@ function renderCF(){
 
   root.appendChild(el("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:"12px",marginBottom:"20px"}},
     el("div",null,
-      el("h1",{style:{fontFamily:"'Space Mono',monospace",fontSize:"20px",letterSpacing:"-.5px"}},"\u{1F4CA} Cash Flow"),
+      el("h1",{style:{fontFamily:"'JetBrains Mono',monospace",fontSize:"20px",letterSpacing:"-.5px"}},"\u{1F4CA} Cash Flow"),
       el("p",{style:{color:"var(--muted)",fontSize:"13px",marginTop:"4px"}},txs.length+" transactions \xB7 "+nMo+" months")
     ),
     el("div",{style:{display:"flex",gap:"6px"}},
@@ -574,7 +574,7 @@ function renderMO(){
   var avgRent=avgRentAll(vd,false);
 
   root.appendChild(el("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:"12px",marginBottom:"16px"}},
-    el("h1",{style:{fontFamily:"'Space Mono',monospace",fontSize:"20px",letterSpacing:"-.5px"}},"\u{1F4C5} Monthly Overview"),
+    el("h1",{style:{fontFamily:"'JetBrains Mono',monospace",fontSize:"20px",letterSpacing:"-.5px"}},"\u{1F4C5} Monthly Overview"),
     el("div",null)
   ));
   root.appendChild(controls(vd,renderMO,false));
@@ -643,7 +643,7 @@ function renderMO(){
     );
     table.appendChild(row);
     // Net line
-    table.appendChild(el("div",{style:{textAlign:"right",fontSize:"11px",color:r.net>=0?"var(--green)":"var(--red)",paddingBottom:"4px",fontFamily:"'Space Mono',monospace"}},
+    table.appendChild(el("div",{style:{textAlign:"right",fontSize:"11px",color:r.net>=0?"var(--green)":"var(--red)",paddingBottom:"4px",fontFamily:"'JetBrains Mono',monospace"}},
       (r.net>=0?"+ ":"- ")+fmt(Math.abs(r.net))+(moSmooth&&r.rent>0?" (actual rent: "+fmt(r.rent)+")":"")
     ));
   });
@@ -738,7 +738,7 @@ function renderIN(){
     return;
   }
   var vd=viewData(true),txs=vd.txs;
-  root.appendChild(el("h1",{style:{fontFamily:"'Space Mono',monospace",fontSize:"20px",letterSpacing:"-.5px",marginBottom:"16px"}},"\u{1F4A1} Insights"));
+  root.appendChild(el("h1",{style:{fontFamily:"'JetBrains Mono',monospace",fontSize:"20px",letterSpacing:"-.5px",marginBottom:"16px"}},"\u{1F4A1} Insights"));
   root.appendChild(controls(vd,renderIN,true));
   var toggleRow=el("div",{className:"mo-toggle"});
   toggleRow.appendChild(el("button",{className:"month-chip"+(moSmooth?" active":""),onclick:function(){moSmooth=true;renderIN();}},"Rent smoothed"));

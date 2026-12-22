@@ -1,9 +1,9 @@
 // Finance Hub service worker.
 // Cache first, so the app opens offline; each hit is also refreshed in the
 // background, so a new deploy shows up on the next launch without bumping CACHE.
-var CACHE = "finance-hub-v1";
+var CACHE = "finance-hub-v2";
 var CORE = ["./", "index.html", "app.js", "manifest.json", "icons/icon-192.png", "icons/icon-512.png"];
-var FONTS_CSS = "https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap";
+var FONTS_CSS = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap";
 var FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 
 self.addEventListener("install", function (event) {
