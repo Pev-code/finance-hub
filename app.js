@@ -236,6 +236,11 @@ function calcPartnerContrib(allTxs,rg){
 
 // ===== SHARED VIEW =====
 var rgPreset="1", rgFrom=null, rgTo=null, rgSingleIdx=null;
+// Per-tab time range state
+var tabRanges={overview:{p:"1",f:null,t:null,si:null},trends:{p:"ytd",f:null,t:null,si:null}};
+var activeTab="overview";
+function saveTabRange(){tabRanges[activeTab]={p:rgPreset,f:rgFrom,t:rgTo,si:rgSingleIdx};}
+function loadTabRange(tab){var r=tabRanges[tab];rgPreset=r.p;rgFrom=r.f;rgTo=r.t;rgSingleIdx=r.si;activeTab=tab;}
 var PRESETS=[["1","This month"],["3","3 mo"],["6","6 mo"],["12","12 mo"],["ytd","YTD"],["all","All"]];
 
 function addMonths(m,n){
@@ -1024,6 +1029,8 @@ document.querySelectorAll(".tab").forEach(function(tab){
     document.getElementById("overview-view").hidden=(t!=="overview");
     document.getElementById("trends-view").hidden=(t!=="trends");
     document.getElementById("settings-view").hidden=(t!=="settings");
+    saveTabRange();
+    if(t==="overview"||t==="trends")loadTabRange(t);
     if(t==="overview") renderOV();
     if(t==="trends") renderTR();
     if(t==="settings") renderST();
