@@ -426,12 +426,30 @@ function renderCF(){
 
   root.appendChild(controls(vd,renderCF,true));
 
-  root.appendChild(el("div",{className:"stat-row"},
-    el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Income"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(dInc)+" AED")),
-    el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Expenses"),el("div",{className:"stat-val",style:{color:"var(--red)"}},fmt(dExp)+" AED")),
-    el("div",{className:"stat"},el("div",{className:"stat-label"},nMo>1?"Net (avg/mo)":"Net"),el("div",{className:"stat-val",style:{color:dNet>=0?"var(--green)":"var(--red)"}},fmt(nMo>1?dNet/nMo:dNet)+" AED")),
-    el("div",{className:"stat"},el("div",{className:"stat-label"},"Savings Rate"),el("div",{className:"stat-val"},saveRate+"%"))
-  ));
+  // Joint view gets its own hero stats: Pedro's contributions, Emilia's, and real expenses.
+  if(cfFilter==="joint"){
+    var jPedro=0,jPartner=0,jExp=0;
+    txs.forEach(function(tx){
+      if(tx.cat==="Family Transfer"&&tx.amt>0) jPedro+=tx.amt;
+      else if(tx.cat==="Partner Contribution"&&tx.amt>0) jPartner+=tx.amt;
+      else { var f=flow(tx); jExp+=f[1]; }
+    });
+    var jTotal=jPedro+jPartner;
+    var jBalance=jTotal-jExp;
+    root.appendChild(el("div",{className:"stat-row"},
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Pedro's contributions"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(jPedro)+" AED")),
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Emilia's contributions"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(jPartner)+" AED")),
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Expenses"),el("div",{className:"stat-val",style:{color:"var(--red)"}},fmt(jExp)+" AED")),
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Balance"),el("div",{className:"stat-val",style:{color:jBalance>=0?"var(--green)":"var(--red)"}},fmt(jBalance)+" AED"))
+    ));
+  } else {
+    root.appendChild(el("div",{className:"stat-row"},
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Income"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(dInc)+" AED")),
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Expenses"),el("div",{className:"stat-val",style:{color:"var(--red)"}},fmt(dExp)+" AED")),
+      el("div",{className:"stat"},el("div",{className:"stat-label"},nMo>1?"Net (avg/mo)":"Net"),el("div",{className:"stat-val",style:{color:dNet>=0?"var(--green)":"var(--red)"}},fmt(nMo>1?dNet/nMo:dNet)+" AED")),
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Savings Rate"),el("div",{className:"stat-val"},saveRate+"%"))
+    ));
+  }
   root.appendChild(el("button",{className:"btn-sm",style:{marginBottom:"16px"},onclick:function(){cfShowInfo=!cfShowInfo;renderCF();}},
     (cfShowInfo?"▾":"▸")+" What's counted in these numbers"));
   if(cfShowInfo)root.appendChild(countedCard(vd,txs,nMo));
