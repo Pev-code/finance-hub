@@ -429,13 +429,13 @@ function renderCF(){
 
   if(cfBanner)root.appendChild(el("div",{className:"banner"},cfBanner));
 
-  root.appendChild(el("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:"12px",marginBottom:"20px"}},
+  root.appendChild(el("div",{className:"page-header"},
     el("div",null,
-      el("h1",{style:{fontFamily:"'JetBrains Mono',monospace",fontSize:"20px",letterSpacing:"-.5px"}},"\u{1F4CA} Cash Flow"),
-      el("p",{style:{color:"var(--muted)",fontSize:"13px",marginTop:"4px"}},txs.length+" transactions \xB7 "+nMo+" months")
+      el("div",{className:"page-title"},"Cash Flow"),
+      el("div",{className:"page-sub"},txs.length+" transactions \xB7 "+nMo+" months")
     ),
-    el("div",{style:{display:"flex",gap:"6px"}},
-      el("button",{className:"btn-sm",onclick:function(){fi2.click();}},"↑ Upload CSV"),
+    el("div",{className:"page-actions"},
+      el("button",{className:"btn-sm",onclick:function(){fi2.click();}},"Upload"),
       el("button",{className:"btn-sm",style:{color:"var(--red)"},onclick:function(){if(!confirm("Delete all imported transactions? Your category rules are kept."))return;cfData=null;cfOv={};remove(SK);renderCF();}},"Clear")
     )
   ));
@@ -495,7 +495,7 @@ function renderCF(){
 
   function catSection(title,cats,maxVal){
     if(cats.length===0)return document.createTextNode("");
-    var card=el("div",{className:"card"},el("h3",{style:{fontSize:"14px",color:"var(--fg2)",marginBottom:"12px",textTransform:"uppercase",letterSpacing:".8px"}},title));
+    var card=el("div",{className:"card"},el("div",{className:"section-head"},title));
     cats.forEach(function(entry){
       var cat=entry[0],val=entry[1];
       var ci=CATS[cat]||CATS["Other"];
@@ -504,8 +504,7 @@ function renderCF(){
         el("div",{className:"bar-icon"},ci.icon),
         el("div",{className:"bar-name"},cat),
         el("div",{className:"bar-track"},el("div",{className:"bar-fill",style:{width:pct+"%",background:ci.color}})),
-        el("div",{className:"bar-val",style:{color:val>=0?"var(--green)":"var(--red)"}},fmt(Math.abs(val))),
-        el("div",{style:{color:"var(--muted)",fontSize:"12px",flexShrink:"0"}},"›")
+        el("div",{className:"bar-val",style:{color:val>=0?"var(--green)":"var(--red)"}},fmt(Math.abs(val)))
       ));
     });
     return card;
@@ -530,9 +529,9 @@ function renderCF(){
   if(cfCatFilter){
     var cfci=CATS[cfCatFilter]||CATS["Other"];
     txCard.appendChild(el("button",{className:"cat-back",onclick:function(){cfCatFilter=null;renderCF();}},"← All categories"));
-    txCard.appendChild(el("h3",{style:{fontSize:"16px",marginBottom:"12px"}},cfci.icon+" "+cfCatFilter+" ("+showTxs.length+")"));
+    txCard.appendChild(el("div",{style:{fontSize:"16px",fontWeight:"600",marginBottom:"12px"}},cfci.icon+" "+cfCatFilter+" ("+showTxs.length+")"));
   } else {
-    txCard.appendChild(el("h3",{style:{fontSize:"14px",color:"var(--fg2)",marginBottom:"12px",textTransform:"uppercase",letterSpacing:".8px"}},"Transactions ("+showTxs.length+")"));
+    txCard.appendChild(el("div",{className:"section-head"},"Transactions ("+showTxs.length+")"));
   }
   var sortedTxs=showTxs.slice().sort(function(a,b){return b.date.localeCompare(a.date);});
   sortedTxs.forEach(function(tx){
@@ -625,8 +624,8 @@ function renderMO(){
   // Calculate smoothed rent (average rent per month across all months)
   var avgRent=avgRentAll(vd,false);
 
-  root.appendChild(el("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:"12px",marginBottom:"16px"}},
-    el("h1",{style:{fontFamily:"'JetBrains Mono',monospace",fontSize:"20px",letterSpacing:"-.5px"}},"\u{1F4C5} Monthly Overview"),
+  root.appendChild(el("div",{className:"page-header"},
+    el("div",{className:"page-title"},"Monthly"),
     el("div",null)
   ));
   root.appendChild(controls(vd,renderMO,false));
@@ -695,7 +694,7 @@ function renderMO(){
     );
     table.appendChild(row);
     // Net line
-    table.appendChild(el("div",{style:{textAlign:"right",fontSize:"11px",color:r.net>=0?"var(--green)":"var(--red)",paddingBottom:"4px",fontFamily:"'JetBrains Mono',monospace"}},
+    table.appendChild(el("div",{style:{textAlign:"right",fontSize:"11px",color:r.net>=0?"var(--green)":"var(--red)",paddingBottom:"4px",fontVariantNumeric:"tabular-nums"}},
       (r.net>=0?"+ ":"- ")+fmt(Math.abs(r.net))+(moSmooth&&r.rent>0?" (actual rent: "+fmt(r.rent)+")":"")
     ));
   });
@@ -790,7 +789,7 @@ function renderIN(){
     return;
   }
   var vd=viewData(true),txs=vd.txs;
-  root.appendChild(el("h1",{style:{fontFamily:"'JetBrains Mono',monospace",fontSize:"20px",letterSpacing:"-.5px",marginBottom:"16px"}},"\u{1F4A1} Insights"));
+  root.appendChild(el("div",{className:"page-header"},el("div",{className:"page-title"},"Insights")));
   root.appendChild(controls(vd,renderIN,true));
   var toggleRow=el("div",{className:"mo-toggle"});
   toggleRow.appendChild(el("button",{className:"month-chip"+(moSmooth?" active":""),onclick:function(){moSmooth=true;renderIN();}},"Rent smoothed"));
