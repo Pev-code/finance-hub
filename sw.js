@@ -2,8 +2,8 @@
 // Network-first for HTML and JS (always get the latest code), cache-first
 // for fonts and icons (they rarely change). This guarantees that code
 // updates land on the very next app open.
-var CACHE = "finance-hub-v7";
-var CORE = ["./", "index.html", "app.js?v=6", "manifest.json", "icons/icon-192.png", "icons/icon-512.png"];
+var CACHE = "finance-hub-v8";
+var CORE = ["./", "index.html", "app.js?v=7", "manifest.json", "icons/icon-192.png", "icons/icon-512.png"];
 var FONTS_CSS = "https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap";
 var FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 

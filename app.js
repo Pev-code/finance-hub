@@ -336,11 +336,6 @@ function timeBar(vd,rerender){
   var row=el("div",{className:"time-bar"});
   PRESETS.forEach(function(p){
     var label=p[1];
-    // When navigating single months, show the month name instead of "This month"
-    if(p[0]==="1"&&rgSingleIdx!==null){
-      var si=Math.max(0,Math.min(rgSingleIdx,months.length-1));
-      label=fmtMonth(months[si]);
-    }
     row.appendChild(el("button",{className:"time-chip"+(rgPreset===p[0]?" active":""),onclick:function(){
       rgPreset=p[0];
       if(p[0]!=="1")rgSingleIdx=null; // reset single-month nav when picking another preset
@@ -349,15 +344,21 @@ function timeBar(vd,rerender){
   });
   box.appendChild(row);
 
-  // Single-month navigation arrows
+  // Single-month picker: scrollable row of month chips
   if(rgPreset==="1"){
     var curIdx=rgSingleIdx!==null?Math.max(0,Math.min(rgSingleIdx,months.length-1)):months.length-1;
-    var prev1=el("button",{className:"time-step",onclick:function(){rgSingleIdx=curIdx-1;rerender();}},"‹");
-    var next1=el("button",{className:"time-step",onclick:function(){rgSingleIdx=curIdx+1;rerender();}},"›");
-    prev1.disabled=curIdx<=0;
-    next1.disabled=curIdx>=months.length-1;
-    var monthLabel=el("span",{style:{fontSize:"13px",color:"var(--fg2)",fontWeight:"500",minWidth:"80px",textAlign:"center"}},fmtMonth(months[curIdx]));
-    box.appendChild(el("div",{className:"time-custom"},prev1,monthLabel,next1));
+    var mRow=el("div",{className:"time-bar",style:{paddingTop:"4px",paddingBottom:"12px"}});
+    months.forEach(function(m,i){
+      var chip=el("button",{className:"time-chip"+(i===curIdx?" active":""),onclick:function(){rgSingleIdx=i;rerender();}},fmtMonth(m));
+      if(i===curIdx)chip.id="active-month-chip";
+      mRow.appendChild(chip);
+    });
+    box.appendChild(mRow);
+    // Scroll the active month into view
+    requestAnimationFrame(function(){
+      var ac=document.getElementById("active-month-chip");
+      if(ac)ac.scrollIntoView({inline:"center",block:"nearest",behavior:"instant"});
+    });
   }
 
   // Custom pickers (show when preset is custom or always for navigation)

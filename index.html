@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
@@ -45,7 +45,8 @@
 :root[data-theme="dark"]{color-scheme:dark}
 
 /* ===== RESET ===== */
-* { box-sizing: border-box; margin: 0; }
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+html { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
 body {
   background: var(--bg); color: var(--fg);
   font-family: 'DM Sans', -apple-system, system-ui, sans-serif;
@@ -54,11 +55,14 @@ body {
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: 0;
   line-height: 1.5; -webkit-font-smoothing: antialiased;
-  -webkit-tap-highlight-color: transparent;
   font-size: 15px;
+  overscroll-behavior-y: none;
+  -webkit-user-select: none; user-select: none;
 }
-button { font-family: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; border: none; background: none; }
-input, select { font-family: inherit; }
+button { font-family: inherit; cursor: pointer; border: none; background: none; }
+input, select { font-family: inherit; -webkit-user-select: text; user-select: text; }
+/* Allow selecting transaction text */
+.tx-row .tx-desc, .tx-row .tx-memo { -webkit-user-select: text; user-select: text; }
 
 /* ===== LAYOUT ===== */
 .wrap {
@@ -551,6 +555,6 @@ input, select { font-family: inherit; }
   <button class="tab" data-tab="settings" data-icon="⚙️">Settings</button>
 </nav>
 
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
