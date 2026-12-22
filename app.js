@@ -12,6 +12,7 @@ var CATS = {
   "Government & Admin":{icon:"\u{1F3DB}️",color:"#64748b",kw:["Smart Dubai Government","Expert Attestation"]},
   "Savings Transfer":{icon:"\u{1F3E6}",color:"#0ea5e9",kw:["FlexiSavings","FlexiSaver","Colchon","Fixed Saving","Interactive Brokers","New house","to Flex","Flex to"]},
   "Family Transfer":{icon:"\u{1F468}‍\u{1F469}‍\u{1F467}",color:"#d946ef",kw:["Family account"]},
+  "Partner Contribution":{icon:"\u{1F91D}",color:"#c084fc",kw:[]},
   "Interest & Cashback":{icon:"✨",color:"#10b981",kw:["Interest","Cashback reward"]},
   "Credit Card":{icon:"\u{1F4B3}",color:"#e879f9",kw:["Credit Repayment"]},
   "Subscriptions":{icon:"\u{1F4F1}",color:"#6366f1",kw:["Netflix","Spotify","Apple","Google Storage","ChatGPT","Promotional Campaign for Digital Subscriptions"]},
@@ -357,7 +358,9 @@ function countedCard(vd,txs,nMo){
   });
   var notes=["Savings Transfer, Family Transfer and Personal Transfer are treated as moving your own money, so they count as neither income nor expense."];
   notes.push("Savings and other non-current accounts are never counted"+(otherAccts?" ("+otherAccts+" transactions in this period).":"."));
-  notes.push("Refunds are subtracted from their category's expenses rather than counted as income"+(refundTot>0?" ("+fmt(refundTot)+" in this period).":".")+" Money received under Salary, Interest & Cashback or Other counts as income.");
+  var partnerAmt=exp["Partner Contribution"]||0;
+  if(partnerAmt<0) notes.push("Partner Contribution reduces your expenses by "+fmt(-partnerAmt)+" — that's money your partner put into the joint account that funded shared spending.");
+  notes.push("Refunds and partner contributions are subtracted from expenses rather than counted as income"+(refundTot>0?" ("+fmt(refundTot)+" total offset in this period).":".")+" Money received under Salary, Interest & Cashback or Other counts as income.");
   notes.forEach(function(n){card.appendChild(el("div",{className:"ct-note"},n));});
   return card;
 }
