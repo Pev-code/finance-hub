@@ -278,7 +278,7 @@ function controls(vd,rerender,withAcct){
   if(withAcct){
     var filterRow=el("div",{className:"filter-row"});
     ["all","personal","joint"].forEach(function(f){
-      var label=f==="all"?"All Accounts":f==="personal"?"Personal":"Joint";
+      var label=f==="all"?"My Money":f==="personal"?"Current Only":"Joint Only";
       filterRow.appendChild(el("button",{className:"month-chip"+(cfFilter===f?" active":""),onclick:function(){cfFilter=f;rerender();}},label));
     });
     box.appendChild(filterRow);
@@ -331,9 +331,9 @@ function countedCard(vd,txs,nMo){
     }
   });
   var otherAccts=vd.all.filter(function(t){return !t.isSpend&&t.month>=vd.rg.from&&t.month<=vd.rg.to;}).length;
-  var acctText=cfFilter==="personal"?"Personal current account only. Joint account transactions are left out."
-    :cfFilter==="joint"?"Joint current account only. Personal account transactions are left out."
-    :"Both current accounts: personal and joint.";
+  var acctText=cfFilter==="personal"?"Current account only. Joint transactions are left out."
+    :cfFilter==="joint"?"Joint account only. Current account transactions are left out."
+    :"Your total picture: salary in, all spending out, transfers between accounts netted out.";
   var card=el("div",{className:"card"});
   card.appendChild(el("div",{className:"ct-row"},el("span",null,"Accounts"),el("span",{style:{fontFamily:"inherit",whiteSpace:"normal",textAlign:"right"}},acctText)));
   card.appendChild(el("div",{className:"ct-row"},el("span",null,"Period"),el("span",{style:{fontFamily:"inherit",whiteSpace:"normal",textAlign:"right"}},periodLabel(vd.rg)+" ("+nMo+(nMo===1?" month":" months")+" with data)")));
