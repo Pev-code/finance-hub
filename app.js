@@ -447,15 +447,19 @@ function renderCF(){
   var emiContrib=calcPartnerContrib(vd.all,vd.rg);
 
   if(cfFilter==="joint"){
-    // Joint view: total in, Emilia's share, real expenses, balance
-    var jTotalIn=0,jExp=0;
+    // Joint view: net funding (deposits minus withdrawals), expenses, balance
+    var jIn=0,jOut=0,jExp=0;
     txs.forEach(function(tx){
-      if(FAMILY_CATS.has(tx.cat)&&tx.amt>0) jTotalIn+=tx.amt;
-      else { var f=flow(tx); jExp+=f[1]; }
+      if(FAMILY_CATS.has(tx.cat)){
+        if(tx.amt>0) jIn+=tx.amt; else jOut-=tx.amt;
+      } else {
+        var f=flow(tx); jExp+=f[1];
+      }
     });
-    var jBalance=jTotalIn-jExp;
+    var jNetFunding=jIn-jOut;
+    var jBalance=jNetFunding-jExp;
     root.appendChild(el("div",{className:"stat-row"},
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Total In"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(jTotalIn)+" AED")),
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Net Funding"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(jNetFunding)+" AED")),
       el("div",{className:"stat"},el("div",{className:"stat-label"},"Emilia's Share"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(emiContrib)+" AED")),
       el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Expenses"),el("div",{className:"stat-val",style:{color:"var(--red)"}},fmt(jExp)+" AED")),
       el("div",{className:"stat"},el("div",{className:"stat-label"},"Balance"),el("div",{className:"stat-val",style:{color:jBalance>=0?"var(--green)":"var(--red)"}},fmt(jBalance)+" AED"))
