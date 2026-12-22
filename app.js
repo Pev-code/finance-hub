@@ -24,8 +24,6 @@ var MNAMES = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov",
 var SK = "finance-hub-data";
 var RK = "finance-hub-rules";
 
-// Only these CSV columns are kept. IBAN, account number, card number and
-// balance are dropped at import so they are never stored or exported.
 var KEEP = ["Date","Amount","Ref. number","Description","Transaction type","Account type"];
 function keepFields(r){
   var o={};
@@ -33,17 +31,12 @@ function keepFields(r){
   return o;
 }
 
-// "Similar" transactions share the same description once numbers and
-// punctuation are removed, e.g. "CAREEM RIDE 48213" and "Careem Ride 99120".
 function normDesc(d){
   var n=d.toLowerCase().replace(/[0-9]+/g," ").replace(/[^a-zÀ-ɏ؀-ۿ]+/g," ").replace(/\s+/g," ").trim();
   return n||d.toLowerCase().trim();
 }
 var PK = "finance-hub-private-keywords";
 
-// Private keywords (people's names) are not in this file. They live on the
-// device as {category:[keywords]} and are merged into CATS at startup, so
-// categorize() behaves exactly as if they were listed above.
 var BASE_KW = {};
 Object.keys(CATS).forEach(function(c){BASE_KW[c]=CATS[c].kw.slice();});
 var privKw = {};
@@ -54,7 +47,7 @@ function applyPrivKw(){
   });
 }
 
-// Storage: one IndexedDB key-value store, same keys and data shapes as before.
+// Storage: IndexedDB key-value store
 var dbP=null;
 function openDB(){
   if(!dbP)dbP=new Promise(function(res,rej){
@@ -133,8 +126,20 @@ function fmt(n){
   var a=Math.abs(n);
   return (n<0?"-":"")+a.toLocaleString("en-US",{minimumFractionDigits:a>=1000?0:2,maximumFractionDigits:a>=1000?0:2});
 }
-
 function fmtMonth(m){ var p=m.split("-"); return MNAMES[parseInt(p[1])-1]+" "+p[0]; }
+function fmtDate(d){
+  var parts=d.split("-");
+  var day=parseInt(parts[2]||"1");
+  var mon=MNAMES[parseInt(parts[1])-1];
+  return day+" "+mon;
+}
+function fmtDateFull(d){
+  var parts=d.split("-");
+  var day=parseInt(parts[2]||"1");
+  var mon=MNAMES[parseInt(parts[1])-1];
+  var dow=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][new Date(d).getDay()];
+  return dow+", "+day+" "+mon;
+}
 
 function el(tag,attrs){
   var e=document.createElement(tag);
@@ -159,12 +164,12 @@ function el(tag,attrs){
   return e;
 }
 
-// ===== CASHFLOW =====
-// cfRules: {normalizedDescription: category}, learned when a category is moved
-// for "all similar". Applies to past transactions and every future upload.
+// ===== STATE =====
 var cfRules={}, cfApplyAll=true;
 function saveRules(){save(RK,cfRules);}
 var cfData=null, cfOv={}, cfMonth=null, cfFilter="all", cfCatFilter=null, cfExpandedTx=null, cfBanner=null, cfBannerTimer=null;
+var cfShowAll=false; // show all transactions vs recent only
+var cfShowInfo=false;
 
 function initCF(){
   return load(RK).then(function(r){
@@ -172,7 +177,7 @@ function initCF(){
     return load(SK);
   }).then(function(saved){
     if(saved){cfData=saved.data||null;cfOv=saved.overrides||{};}
-    renderCF();
+    renderOV();
   });
 }
 function saveCF(){if(cfData)save(SK,{data:cfData,overrides:cfOv});}
@@ -188,9 +193,9 @@ function handleCSV(file){
       var r=dedup(cfData,newRows);
       cfBanner="Added "+r.added+" new, skipped "+r.skipped+" duplicates ("+cfData.length+" total)";
     }
-    cfMonth=null;saveCF();renderCF();
+    cfMonth=null;saveCF();renderOV();
     if(cfBannerTimer)clearTimeout(cfBannerTimer);
-    cfBannerTimer=setTimeout(function(){cfBanner=null;renderCF();},5000);
+    cfBannerTimer=setTimeout(function(){cfBanner=null;renderOV();},5000);
   };
   reader.readAsText(file);
 }
@@ -203,8 +208,6 @@ function processTxs(){
     var desc=r["Description"]||"";
     var type=r["Transaction type"]||"";
     var acct=r["Account type"]||"";
-    // Priority: choice for this one transaction, then your rule for similar
-    // transactions, then the built-in keywords.
     var key=normDesc(desc);
     var cat=cfOv[ref]||cfRules[key]||categorize(desc,type);
     var src=cfOv[ref]?"set for this transaction only":cfRules[key]?"your rule for similar transactions":"automatic";
@@ -214,10 +217,6 @@ function processTxs(){
   });
 }
 
-// How one transaction counts toward the totals: [income, expense].
-// Internal transfers count as neither. Money received counts as income only
-// in an income category; in a spending category it is a refund and reduces
-// that category's expenses (so the expense part can be negative).
 var INCOME_CATS=new Set(["Salary","Interest & Cashback","Other"]);
 var FAMILY_CATS=new Set(["Family Transfer","Partner Contribution"]);
 function flow(t){
@@ -225,10 +224,6 @@ function flow(t){
   if(t.amt>0&&INCOME_CATS.has(t.cat))return [t.amt,0];
   return [0,-t.amt];
 }
-// Household entity: Emilia's contribution = net of all Family Transfer +
-// Partner Contribution across BOTH accounts. Pedro's transfers appear on
-// both sides and cancel out; Emilia's appear only once (positive on the
-// receiving account) so the net = what she put in.
 function calcPartnerContrib(allTxs,rg){
   var net=0;
   allTxs.forEach(function(t){
@@ -239,11 +234,9 @@ function calcPartnerContrib(allTxs,rg){
   return Math.max(net,0);
 }
 
-// ===== SHARED VIEW: account filter + timeframe =====
-// One timeframe is shared by all tabs. Presets count back from the latest
-// month that has data; "custom" uses the From/To pickers.
-var rgPreset="all", rgFrom=null, rgTo=null, cfShowInfo=false;
-var PRESETS=[["all","All"],["1","Latest month"],["3","3 months"],["6","6 months"],["12","12 months"],["ytd","This year"]];
+// ===== SHARED VIEW =====
+var rgPreset="1", rgFrom=null, rgTo=null;
+var PRESETS=[["1","This month"],["3","3 mo"],["6","6 mo"],["12","12 mo"],["ytd","YTD"],["all","All"]];
 
 function addMonths(m,n){
   var y=parseInt(m.slice(0,4)),mo=parseInt(m.slice(5,7))-1+n;
@@ -256,7 +249,6 @@ function resolveRange(months){
   if(rgPreset==="custom"&&months.indexOf(rgFrom)>=0&&months.indexOf(rgTo)>=0){from=rgFrom;to=rgTo;}
   else if(rgPreset==="ytd")from=last.slice(0,4)+"-01";
   else if(rgPreset!=="all"&&rgPreset!=="custom")from=addMonths(last,-((parseInt(rgPreset)||1)-1));
-  // Snap the start to the first month that actually has data.
   from=months.filter(function(m){return m>=from;})[0]||last;
   return {from:from,to:to};
 }
@@ -272,9 +264,6 @@ function viewData(useAcct){
   else if(useAcct&&cfFilter==="joint")txs=txs.filter(function(t){return t.acct==="Joint Current";});
   return {all:all,months:months,rg:rg,txs:txs};
 }
-// Average monthly rent over ALL uploaded months, not just the selected
-// timeframe: cheques land every other month, so a short window would
-// otherwise show double rent or none at all.
 function avgRentAll(vd,useAcct){
   var tot=0;
   vd.all.forEach(function(t){
@@ -285,111 +274,109 @@ function avgRentAll(vd,useAcct){
   });
   return vd.months.length?tot/vd.months.length:0;
 }
-function periodLabel(rg){return rg.from===rg.to?fmtMonth(rg.from):fmtMonth(rg.from)+" to "+fmtMonth(rg.to);}
+function periodLabel(rg){return rg.from===rg.to?fmtMonth(rg.from):fmtMonth(rg.from)+" – "+fmtMonth(rg.to);}
 
-function controls(vd,rerender,withAcct){
+// ===== BOTTOM SHEET =====
+var sheetTx=null, sheetCallback=null;
+function openSheet(tx,allTxs,onDone){
+  sheetTx=tx;
+  sheetCallback=onDone;
+  var overlay=document.getElementById("sheet-overlay");
+  var sheet=document.getElementById("sheet");
+  var grid=document.getElementById("sheet-grid");
+  var title=document.getElementById("sheet-title");
+  title.textContent="Recategorize: "+tx.desc.slice(0,30)+(tx.desc.length>30?"…":"");
+  grid.innerHTML="";
+  Object.keys(CATS).forEach(function(cat){
+    var isSel=tx.cat===cat;
+    var opt=el("div",{className:"sheet-opt"+(isSel?" sel":""),onclick:function(){
+      if(cfApplyAll){
+        cfRules[tx.key]=cat;
+        allTxs.forEach(function(t){if(t.key===tx.key)delete cfOv[t.id];});
+        saveRules();
+      } else {
+        cfOv[tx.id]=cat;
+      }
+      saveCF();closeSheet();if(sheetCallback)sheetCallback();
+    }},CATS[cat].icon+" "+cat);
+    grid.appendChild(opt);
+  });
+  // Show scope toggle and reset at bottom of sheet
+  var footer=el("div",{style:{padding:"10px 16px 4px",display:"flex",gap:"6px",flexWrap:"wrap"}});
+  var nSim=allTxs.filter(function(t){return t.key===tx.key;}).length;
+  footer.appendChild(el("button",{className:"tx-scope-btn"+(cfApplyAll?" active":""),onclick:function(){cfApplyAll=true;openSheet(tx,allTxs,onDone);}},"All similar ("+nSim+")"));
+  footer.appendChild(el("button",{className:"tx-scope-btn"+(!cfApplyAll?" active":""),onclick:function(){cfApplyAll=false;openSheet(tx,allTxs,onDone);}},"Only this one"));
+  var canReset=!!(cfOv[tx.id]||cfRules[tx.key]);
+  if(canReset) footer.appendChild(el("button",{className:"tx-scope-btn",onclick:function(){
+    delete cfOv[tx.id];delete cfRules[tx.key];saveRules();saveCF();closeSheet();if(sheetCallback)sheetCallback();
+  }},"Reset to auto"));
+  grid.parentNode.appendChild(footer);
+  requestAnimationFrame(function(){
+    overlay.classList.add("open");
+    sheet.classList.add("open");
+  });
+}
+function closeSheet(){
+  document.getElementById("sheet-overlay").classList.remove("open");
+  document.getElementById("sheet").classList.remove("open");
+  sheetTx=null;
+}
+document.getElementById("sheet-overlay").onclick=closeSheet;
+
+// ===== CONTROLS =====
+function timeBar(vd,rerender){
   var box=el("div");
-  if(withAcct){
-    var filterRow=el("div",{className:"filter-row"});
-    ["all","personal","joint"].forEach(function(f){
-      var label=f==="all"?"My Money":f==="personal"?"Current Only":"Joint Only";
-      filterRow.appendChild(el("button",{className:"month-chip"+(cfFilter===f?" active":""),onclick:function(){cfFilter=f;rerender();}},label));
-    });
-    box.appendChild(filterRow);
-  }
   var months=vd.months,rg=vd.rg;
   if(!months.length)return box;
-  var pRow=el("div",{className:"filter-row",style:{marginBottom:"8px"}});
+  var row=el("div",{className:"time-bar"});
   PRESETS.forEach(function(p){
-    pRow.appendChild(el("button",{className:"month-chip"+(rgPreset===p[0]?" active":""),onclick:function(){rgPreset=p[0];rerender();}},p[1]));
+    row.appendChild(el("button",{className:"time-chip"+(rgPreset===p[0]?" active":""),onclick:function(){rgPreset=p[0];rerender();}},p[1]));
   });
-  box.appendChild(pRow);
+  box.appendChild(row);
 
-  function setCustom(from,to){
-    if(from>to){var t=from;from=to;to=t;}
-    rgPreset="custom";rgFrom=from;rgTo=to;rerender();
+  // Custom pickers (show when preset is custom or always for navigation)
+  if(rgPreset==="custom"||rgPreset==="all"){
+    function setCustom(from,to){
+      if(from>to){var t=from;from=to;to=t;}
+      rgPreset="custom";rgFrom=from;rgTo=to;rerender();
+    }
+    function picker(cur,onpick){
+      var s=el("select",{className:"rg-select",onchange:function(e){onpick(e.target.value);}});
+      months.forEach(function(m){s.appendChild(el("option",{value:m},fmtMonth(m)));});
+      s.value=cur;
+      return s;
+    }
+    var iF=months.indexOf(rg.from),iT=months.indexOf(rg.to);
+    var prev=el("button",{className:"time-step",onclick:function(){setCustom(months[iF-1],months[iT-1]);}},"‹");
+    var next=el("button",{className:"time-step",onclick:function(){setCustom(months[iF+1],months[iT+1]);}},"›");
+    prev.disabled=iF<=0;next.disabled=iT>=months.length-1;
+    box.appendChild(el("div",{className:"time-custom"},
+      prev,picker(rg.from,function(v){setCustom(v,rg.to);})," – ",picker(rg.to,function(v){setCustom(rg.from,v);}),next
+    ));
   }
-  function picker(cur,onpick){
-    var s=el("select",{className:"rg-select",onchange:function(e){onpick(e.target.value);}});
-    months.forEach(function(m){s.appendChild(el("option",{value:m},fmtMonth(m)));});
-    s.value=cur;
-    return s;
-  }
-  var iF=months.indexOf(rg.from),iT=months.indexOf(rg.to);
-  var prev=el("button",{className:"rg-step",onclick:function(){setCustom(months[iF-1],months[iT-1]);}},"‹");
-  var next=el("button",{className:"rg-step",onclick:function(){setCustom(months[iF+1],months[iT+1]);}},"›");
-  prev.disabled=iF<=0;next.disabled=iT>=months.length-1;
-  prev.setAttribute("aria-label","Earlier");next.setAttribute("aria-label","Later");
-  box.appendChild(el("div",{className:"rg-row"},
-    prev,
-    picker(rg.from,function(v){setCustom(v,rg.to);}),
-    "to",
-    picker(rg.to,function(v){setCustom(rg.from,v);}),
-    next
-  ));
   return box;
 }
 
-// Spells out exactly what Real Income and Real Expenses include for the
-// current account view and timeframe.
-function countedCard(vd,txs,nMo){
-  var inc={},exp={},intl={},totI=0,totE=0,refundTot=0;
-  txs.forEach(function(t){
-    if(INTERNAL.has(t.cat)){
-      var o=intl[t.cat]||(intl[t.cat]={inn:0,out:0});
-      if(t.amt>0)o.inn+=t.amt;else o.out-=t.amt;
-    } else {
-      var f=flow(t);
-      if(f[0]){inc[t.cat]=(inc[t.cat]||0)+f[0];totI+=f[0];}
-      else {exp[t.cat]=(exp[t.cat]||0)+f[1];totE+=f[1];if(f[1]<0)refundTot-=f[1];}
-    }
+function acctSeg(rerender){
+  var wrap=el("div",{className:"seg-wrap"});
+  var seg=el("div",{className:"seg"});
+  [["all","All"],["personal","Current"],["joint","Joint"]].forEach(function(f){
+    seg.appendChild(el("button",{className:cfFilter===f[0]?"active":"",onclick:function(){cfFilter=f[0];rerender();}},f[1]));
   });
-  var emiContrib=calcPartnerContrib(vd.all,vd.rg);
-  var otherAccts=vd.all.filter(function(t){return !t.isSpend&&t.month>=vd.rg.from&&t.month<=vd.rg.to;}).length;
-  var acctText=cfFilter==="personal"?"Current account only. Joint transactions are left out."
-    :cfFilter==="joint"?"Joint account only. Current account transactions are left out."
-    :"Household view: your salary + Emilia's contribution in, all spending out.";
-  var card=el("div",{className:"card"});
-  card.appendChild(el("div",{className:"ct-row"},el("span",null,"Accounts"),el("span",{style:{fontFamily:"inherit",whiteSpace:"normal",textAlign:"right"}},acctText)));
-  card.appendChild(el("div",{className:"ct-row"},el("span",null,"Period"),el("span",{style:{fontFamily:"inherit",whiteSpace:"normal",textAlign:"right"}},periodLabel(vd.rg)+" ("+nMo+(nMo===1?" month":" months")+" with data)")));
-
-  function section(title,total,map){
-    card.appendChild(el("div",{className:"ct-h"},el("span",null,title),el("span",null,fmt(total))));
-    var keys=Object.keys(map).sort(function(a,b){return map[b]-map[a];});
-    if(!keys.length)card.appendChild(el("div",{className:"ct-note"},"Nothing in this period."));
-    keys.forEach(function(c){
-      card.appendChild(el("div",{className:"ct-row"},el("span",null,(CATS[c]||CATS["Other"]).icon+" "+c),el("span",null,fmt(map[c]))));
-    });
-  }
-  section("Real income = money in",totI,inc);
-  section("Real expenses = money out",totE,exp);
-
-  card.appendChild(el("div",{className:"ct-h"},el("span",null,"Not counted: internal transfers"),el("span",null,"")));
-  var ik=Object.keys(intl);
-  if(!ik.length)card.appendChild(el("div",{className:"ct-note"},"None in this period."));
-  ik.forEach(function(c){
-    card.appendChild(el("div",{className:"ct-row"},el("span",null,(CATS[c]||CATS["Other"]).icon+" "+c),el("span",null,"in "+fmt(intl[c].inn)+" / out "+fmt(intl[c].out))));
-  });
-
-  var notes=[];
-  notes.push("Household entity model: all money between you, Emilia, and the joint account is under Family Transfer. These are internal — not income, not expenses.");
-  if(emiContrib>0) notes.push("Emilia's contribution ("+fmt(emiContrib)+" AED) is calculated automatically: it's the net of all Family Transfers across both accounts. Your transfers show on both sides and cancel out; Emilia's show only once.");
-  notes.push("Savings and other non-current accounts are never counted"+(otherAccts?" ("+otherAccts+" transactions in this period).":"."));
-  notes.push("Refunds are subtracted from expenses, not counted as income"+(refundTot>0?" ("+fmt(refundTot)+" total offset).":"."));
-  notes.push("To recategorize: tap a category, tap a transaction, then pick the right category. The app learns your rules.");
-  notes.forEach(function(n){card.appendChild(el("div",{className:"ct-note"},n));});
-  return card;
+  wrap.appendChild(seg);
+  return wrap;
 }
 
-function renderCF(){
-  var root=document.getElementById("cashflow-view");
+// ===== OVERVIEW TAB =====
+function renderOV(){
+  var root=document.getElementById("overview-view");
   root.innerHTML="";
   if(!cfData){
     var fi=el("input",{type:"file",accept:".csv",style:{display:"none"},onchange:function(e){if(e.target.files[0])handleCSV(e.target.files[0]);}});
     root.appendChild(el("div",{className:"empty"},
       el("div",{className:"empty-icon"},"\u{1F4B8}"),
-      el("h2",null,"Family Finance Hub"),
-      el("p",null,"Upload your WIO bank statement CSV to get started."),
+      el("h2",null,"Finance Hub"),
+      el("p",null,"Upload your WIO bank statement to get started."),
       fi,
       el("button",{className:"btn",onclick:function(){fi.click();}},"Upload CSV")
     ));
@@ -408,7 +395,6 @@ function renderCF(){
     var m=monthMap[tx.month];
     m.txs.push(tx);
     if(tx.amt>0)m.income+=tx.amt;else m.expenses+=Math.abs(tx.amt);
-    var isInt=INTERNAL.has(tx.cat);
     var f=flow(tx);m.realInc+=f[0];m.realExp+=f[1];
     if(!m.byCat[tx.cat])m.byCat[tx.cat]=0;
     m.byCat[tx.cat]+=tx.amt;
@@ -419,35 +405,32 @@ function renderCF(){
     totInc+=m.realInc;totExp+=m.realExp;
     Object.entries(m.byCat).forEach(function(e){totCat[e[0]]=(totCat[e[0]]||0)+e[1];});
   });
-
-  var dCat=totCat,dInc=totInc,dExp=totExp;
-  var dNet=dInc-dExp;
-  var saveRate=dInc>0?((dNet/dInc)*100).toFixed(1):"0";
+  var dNet=totInc-totExp;
+  var emiContrib=calcPartnerContrib(vd.all,vd.rg);
 
   var fi2=el("input",{type:"file",accept:".csv",style:{display:"none"},onchange:function(e){if(e.target.files[0]){handleCSV(e.target.files[0]);e.target.value="";}}});
   root.appendChild(fi2);
 
   if(cfBanner)root.appendChild(el("div",{className:"banner"},cfBanner));
 
+  // Page header — minimal
   root.appendChild(el("div",{className:"page-header"},
-    el("div",null,
-      el("div",{className:"page-title"},"Cash Flow"),
-      el("div",{className:"page-sub"},txs.length+" transactions \xB7 "+nMo+" months")
-    ),
+    el("div",{className:"page-title"},"Finance Hub"),
     el("div",{className:"page-actions"},
-      el("button",{className:"btn-sm",onclick:function(){fi2.click();}},"Upload"),
-      el("button",{className:"btn-sm",style:{color:"var(--red)"},onclick:function(){if(!confirm("Delete all imported transactions? Your category rules are kept."))return;cfData=null;cfOv={};remove(SK);renderCF();}},"Clear")
+      el("button",{className:"btn-sm",onclick:function(){fi2.click();}},"Upload")
     )
   ));
 
-  root.appendChild(controls(vd,renderCF,true));
+  // Account segmented control
+  root.appendChild(acctSeg(renderOV));
 
-  // Household entity: calculate Emilia's contribution across ALL accounts
-  // (Pedro's transfers cancel out; Emilia's show only once = her contribution)
-  var emiContrib=calcPartnerContrib(vd.all,vd.rg);
+  // Time selector
+  root.appendChild(timeBar(vd,renderOV));
+
+  // ===== HERO NUMBER =====
+  var hero=el("div",{className:"hero"});
 
   if(cfFilter==="joint"){
-    // Joint view: net funding (deposits minus withdrawals), expenses, balance
     var jIn=0,jOut=0,jExp=0;
     txs.forEach(function(tx){
       if(FAMILY_CATS.has(tx.cat)){
@@ -458,49 +441,88 @@ function renderCF(){
     });
     var jNetFunding=jIn-jOut;
     var jBalance=jNetFunding-jExp;
-    root.appendChild(el("div",{className:"stat-row"},
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Net Funding"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(jNetFunding)+" AED")),
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Emilia's Share"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(emiContrib)+" AED")),
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Expenses"),el("div",{className:"stat-val",style:{color:"var(--red)"}},fmt(jExp)+" AED")),
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Balance"),el("div",{className:"stat-val",style:{color:jBalance>=0?"var(--green)":"var(--red)"}},fmt(jBalance)+" AED"))
+    hero.appendChild(el("div",{className:"hero-label"},"Joint Account Balance"));
+    hero.appendChild(el("div",{className:"hero-amount",style:{color:jBalance>=0?"var(--green)":"var(--red)"}},fmt(jBalance)+" AED"));
+    hero.appendChild(el("div",{className:"hero-sub"},
+      el("span",{style:{color:"var(--green)"}},fmt(jNetFunding)+" in"),
+      "·",
+      el("span",{style:{color:"var(--red)"}},fmt(jExp)+" out")
+    ));
+    root.appendChild(hero);
+    // Quick stats
+    root.appendChild(el("div",{className:"qstats"},
+      el("div",{className:"qstat"},el("div",{className:"qstat-label"},"Emilia's Share"),el("div",{className:"qstat-val",style:{color:"var(--green)"}},fmt(emiContrib))),
+      el("div",{className:"qstat"},el("div",{className:"qstat-label"},"Expenses"),el("div",{className:"qstat-val",style:{color:"var(--red)"}},fmt(jExp))),
+      el("div",{className:"qstat"},el("div",{className:"qstat-label"},"Net Funding"),el("div",{className:"qstat-val"},fmt(jNetFunding)))
     ));
   } else if(cfFilter==="all"){
-    // My Money view: income, Emilia's contribution, real spending, net
-    var realSpend=dExp;
-    var adjNet=dInc+emiContrib-dExp;
-    var adjRate=dInc+emiContrib>0?((adjNet/(dInc+emiContrib))*100).toFixed(1):"0";
-    root.appendChild(el("div",{className:"stat-row"},
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Your Income"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(dInc)+" AED")),
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Emilia's Contribution"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(emiContrib)+" AED")),
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Spending"),el("div",{className:"stat-val",style:{color:"var(--red)"}},fmt(dExp)+" AED")),
-      el("div",{className:"stat"},el("div",{className:"stat-label"},nMo>1?"Net (avg/mo)":"Net"),el("div",{className:"stat-val",style:{color:adjNet>=0?"var(--green)":"var(--red)"}},fmt(nMo>1?adjNet/nMo:adjNet)+" AED"))
+    var adjNet=totInc+emiContrib-totExp;
+    var perMo=nMo>1?adjNet/nMo:adjNet;
+    hero.appendChild(el("div",{className:"hero-label"},nMo>1?"Net per month":"Net this period"));
+    hero.appendChild(el("div",{className:"hero-amount",style:{color:perMo>=0?"var(--green)":"var(--red)"}},fmt(perMo)+" AED"));
+    hero.appendChild(el("div",{className:"hero-sub"},
+      el("span",{style:{color:"var(--green)"}},fmt(totInc)+" earned"),
+      emiContrib>0?el("span",{style:{color:"var(--green)"}},"+"+fmt(emiContrib)+" Emilia"):null,
+      "·",
+      el("span",{style:{color:"var(--red)"}},fmt(totExp)+" spent")
+    ));
+    root.appendChild(hero);
+    // Quick stats
+    var adjRate=(totInc+emiContrib)>0?(adjNet/(totInc+emiContrib)*100).toFixed(0):"0";
+    root.appendChild(el("div",{className:"qstats"},
+      el("div",{className:"qstat"},el("div",{className:"qstat-label"},"Income"),el("div",{className:"qstat-val",style:{color:"var(--green)"}},fmt(totInc))),
+      el("div",{className:"qstat"},el("div",{className:"qstat-label"},"Spending"),el("div",{className:"qstat-val",style:{color:"var(--red)"}},fmt(totExp))),
+      el("div",{className:"qstat"},el("div",{className:"qstat-label"},"Savings Rate"),el("div",{className:"qstat-val"},adjRate+"%"))
     ));
   } else {
-    // Current Only view: standard stats (no partner contribution applies)
-    root.appendChild(el("div",{className:"stat-row"},
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Income"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(dInc)+" AED")),
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Expenses"),el("div",{className:"stat-val",style:{color:"var(--red)"}},fmt(dExp)+" AED")),
-      el("div",{className:"stat"},el("div",{className:"stat-label"},nMo>1?"Net (avg/mo)":"Net"),el("div",{className:"stat-val",style:{color:dNet>=0?"var(--green)":"var(--red)"}},fmt(nMo>1?dNet/nMo:dNet)+" AED")),
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Savings Rate"),el("div",{className:"stat-val"},saveRate+"%"))
+    // Current Only
+    var saveRate=totInc>0?((dNet/totInc)*100).toFixed(0):"0";
+    var perMo2=nMo>1?dNet/nMo:dNet;
+    hero.appendChild(el("div",{className:"hero-label"},nMo>1?"Net per month":"Net this period"));
+    hero.appendChild(el("div",{className:"hero-amount",style:{color:perMo2>=0?"var(--green)":"var(--red)"}},fmt(perMo2)+" AED"));
+    hero.appendChild(el("div",{className:"hero-sub"},
+      el("span",{style:{color:"var(--green)"}},fmt(totInc)+" in"),
+      "·",
+      el("span",{style:{color:"var(--red)"}},fmt(totExp)+" out")
+    ));
+    root.appendChild(hero);
+    root.appendChild(el("div",{className:"qstats"},
+      el("div",{className:"qstat"},el("div",{className:"qstat-label"},"Income"),el("div",{className:"qstat-val",style:{color:"var(--green)"}},fmt(totInc))),
+      el("div",{className:"qstat"},el("div",{className:"qstat-label"},"Expenses"),el("div",{className:"qstat-val",style:{color:"var(--red)"}},fmt(totExp))),
+      el("div",{className:"qstat"},el("div",{className:"qstat-label"},"Savings Rate"),el("div",{className:"qstat-val"},saveRate+"%"))
     ));
   }
-  root.appendChild(el("button",{className:"btn-sm",style:{marginBottom:"16px"},onclick:function(){cfShowInfo=!cfShowInfo;renderCF();}},
-    (cfShowInfo?"▾":"▸")+" What's counted in these numbers"));
+
+  // Info hint (replaces the wall of text)
+  var hintText=cfFilter==="joint"
+    ?"Joint account: deposits minus withdrawals. Internal family transfers excluded from expenses."
+    :cfFilter==="all"
+    ?"Household view: your salary + Emilia's contributions in, real spending out. Savings and internal transfers excluded."
+    :"Current account only. Transfers to joint/savings excluded from spending.";
+  root.appendChild(el("div",{className:"hint"},hintText));
+
+  // Expandable breakdown (old countedCard, now collapsed by default)
+  root.appendChild(el("button",{className:"btn-sm",style:{marginBottom:"10px",fontSize:"12px",color:"var(--muted)"},onclick:function(){cfShowInfo=!cfShowInfo;renderOV();}},
+    (cfShowInfo?"Hide":"Show")+" detailed breakdown"));
   if(cfShowInfo)root.appendChild(countedCard(vd,txs,nMo));
 
-  var catEntries=Object.entries(dCat);
+  // ===== CATEGORY BARS =====
+  var catEntries=Object.entries(totCat);
   var expCats=catEntries.filter(function(e){return e[1]<0&&!INTERNAL.has(e[0]);}).sort(function(a,b){return a[1]-b[1];});
   var incCats=catEntries.filter(function(e){return e[1]>0&&!INTERNAL.has(e[0]);}).sort(function(a,b){return b[1]-a[1];});
-  var intCats=catEntries.filter(function(e){return INTERNAL.has(e[0]);}).sort(function(a,b){return Math.abs(b[1])-Math.abs(a[1]);});
 
   function catSection(title,cats,maxVal){
     if(cats.length===0)return document.createTextNode("");
-    var card=el("div",{className:"card"},el("div",{className:"section-head"},title));
+    var card=el("div",{className:"card"});
+    card.appendChild(el("div",{className:"card-header"},
+      el("div",{className:"card-title"},title),
+      el("div",{className:"card-action"},cats.length+" categories")
+    ));
     cats.forEach(function(entry){
       var cat=entry[0],val=entry[1];
       var ci=CATS[cat]||CATS["Other"];
       var pct=Math.min(Math.abs(val)/maxVal*100,100);
-      card.appendChild(el("div",{className:"bar-row",onclick:function(){cfCatFilter=cat;renderCF();}},
+      card.appendChild(el("div",{className:"bar-row",onclick:function(){cfCatFilter=cat;cfShowAll=false;renderOV();}},
         el("div",{className:"bar-icon"},ci.icon),
         el("div",{className:"bar-name"},cat),
         el("div",{className:"bar-track"},el("div",{className:"bar-fill",style:{width:pct+"%",background:ci.color}})),
@@ -510,202 +532,135 @@ function renderCF(){
     return card;
   }
 
-  var maxE=Math.max.apply(null,expCats.map(function(e){return Math.abs(e[1]);}));
-  if(!maxE||maxE===0)maxE=1;
-  root.appendChild(catSection("Expenses",expCats,maxE));
+  var maxE=expCats.length?Math.max.apply(null,expCats.map(function(e){return Math.abs(e[1]);})):1;
+  root.appendChild(catSection("Spending",expCats,maxE));
   if(incCats.length>0){
     var maxI=Math.max.apply(null,incCats.map(function(e){return e[1];}));
     root.appendChild(catSection("Income",incCats,maxI||1));
   }
-  if(intCats.length>0){
-    var maxInt=Math.max.apply(null,intCats.map(function(e){return Math.abs(e[1]);}));
-    root.appendChild(catSection("Internal Transfers",intCats,maxInt||1));
-  }
 
-  // Transactions
+  // ===== TRANSACTIONS — grouped by day =====
   var showTxs=txs;
   if(cfCatFilter) showTxs=showTxs.filter(function(t){return t.cat===cfCatFilter;});
+
   var txCard=el("div",{className:"card"});
   if(cfCatFilter){
     var cfci=CATS[cfCatFilter]||CATS["Other"];
-    txCard.appendChild(el("button",{className:"cat-back",onclick:function(){cfCatFilter=null;renderCF();}},"← All categories"));
-    txCard.appendChild(el("div",{style:{fontSize:"16px",fontWeight:"600",marginBottom:"12px"}},cfci.icon+" "+cfCatFilter+" ("+showTxs.length+")"));
+    txCard.appendChild(el("button",{className:"cat-back",onclick:function(){cfCatFilter=null;renderOV();}},"← All categories"));
+    txCard.appendChild(el("div",{className:"card-header"},
+      el("div",{className:"card-title"},cfci.icon+" "+cfCatFilter),
+      el("div",{className:"card-action"},showTxs.length+" transactions")
+    ));
   } else {
-    txCard.appendChild(el("div",{className:"section-head"},"Transactions ("+showTxs.length+")"));
+    txCard.appendChild(el("div",{className:"card-header"},
+      el("div",{className:"card-title"},"Recent transactions"),
+      el("div",{className:"card-action"},showTxs.length+" total")
+    ));
   }
+
   var sortedTxs=showTxs.slice().sort(function(a,b){return b.date.localeCompare(a.date);});
+
+  // Group by day
+  var dayGroups=[];
+  var curDay=null,curGroup=null;
   sortedTxs.forEach(function(tx){
-    var ci=CATS[tx.cat]||CATS["Other"];
-    var isOpen=cfExpandedTx===tx.id;
-    var row=el("div",{className:"tx-row",style:isOpen?{background:"rgba(255,255,255,.04)",borderBottom:"none",borderRadius:"8px 8px 0 0"}:{},onclick:function(){cfExpandedTx=isOpen?null:tx.id;renderCF();}},
-      el("div",{className:"tx-date"},tx.date.slice(5)),
-      el("div",{className:"bar-icon",style:{width:"24px",fontSize:"14px",flexShrink:"0"}},ci.icon),
-      el("div",{className:"tx-desc"},tx.desc),
-      el("div",{className:"tx-cat"},tx.cat),
-      el("div",{className:"tx-amt",style:{color:tx.amt>=0?"var(--green)":"var(--red)"}},fmt(tx.amt))
-    );
-    txCard.appendChild(row);
-    if(isOpen){
-      var catGrid=el("div",{className:"tx-cats-grid"});
-      var nSim=allTxs.filter(function(t){return t.key===tx.key;}).length;
-      var canReset=!!(cfOv[tx.id]||cfRules[tx.key]);
-      Object.keys(CATS).forEach(function(cat){
-        var isSel=tx.cat===cat;
-        catGrid.appendChild(el("div",{className:"tx-cat-btn"+(isSel?" sel":""),onclick:function(e){
-          e.stopPropagation();
-          if(cfApplyAll){
-            // Learn a rule, and drop one-off choices on the similar ones so all of them follow it.
-            cfRules[tx.key]=cat;
-            allTxs.forEach(function(t){if(t.key===tx.key)delete cfOv[t.id];});
-            saveRules();
-          } else {
-            cfOv[tx.id]=cat;
-          }
-          saveCF();renderCF();
-        }},CATS[cat].icon+" "+cat));
-      });
-      txCard.appendChild(el("div",{className:"tx-expand"},
-        el("div",{className:"tx-full-desc"},tx.desc),
-        el("div",{className:"tx-meta"},tx.date+" · "+tx.type+" · "+tx.acct+" · Ref: "+tx.id),
-        el("div",{className:"tx-meta"},"Category: "+tx.cat+" ("+tx.src+")"),
-        el("div",{style:{fontSize:"11px",color:"var(--muted)",marginBottom:"6px"}},"Move to another category for:"),
-        el("div",{className:"filter-row",style:{marginBottom:"8px"}},
-          el("button",{className:"month-chip"+(cfApplyAll?" active":""),onclick:function(e){e.stopPropagation();cfApplyAll=true;renderCF();}},"All similar ("+nSim+") + future"),
-          el("button",{className:"month-chip"+(!cfApplyAll?" active":""),onclick:function(e){e.stopPropagation();cfApplyAll=false;renderCF();}},"Only this one"),
-          canReset?el("button",{className:"month-chip",onclick:function(e){
-            e.stopPropagation();delete cfOv[tx.id];delete cfRules[tx.key];saveRules();saveCF();renderCF();
-          }},"Reset to automatic"):null
-        ),
-        catGrid
-      ));
+    if(tx.date!==curDay){
+      curDay=tx.date;
+      curGroup={date:tx.date,txs:[]};
+      dayGroups.push(curGroup);
     }
+    curGroup.txs.push(tx);
   });
+
+  // Show limited days unless cfShowAll or category filter
+  var maxDays=cfCatFilter?999:cfShowAll?999:14;
+  var visibleDays=dayGroups.slice(0,maxDays);
+  var hiddenCount=dayGroups.length-visibleDays.length;
+
+  visibleDays.forEach(function(day){
+    var daySpent=0;
+    day.txs.forEach(function(tx){if(tx.amt<0&&!INTERNAL.has(tx.cat))daySpent-=tx.amt;});
+    txCard.appendChild(el("div",{className:"tx-day"},
+      el("span",null,fmtDateFull(day.date)),
+      daySpent>0?el("span",{className:"tx-day-total",style:{color:"var(--red)"}},"-"+fmt(daySpent)):null
+    ));
+    day.txs.forEach(function(tx){
+      var ci=CATS[tx.cat]||CATS["Other"];
+      var isOpen=cfExpandedTx===tx.id;
+      var row=el("div",{className:"tx-row",style:isOpen?{background:"rgba(255,255,255,.03)",borderRadius:"8px 8px 0 0"}:{},onclick:function(){cfExpandedTx=isOpen?null:tx.id;renderOV();}},
+        el("div",{className:"tx-icon"},ci.icon),
+        el("div",{className:"tx-desc"},tx.desc),
+        el("div",{className:"tx-cat-tag"},tx.cat),
+        el("div",{className:"tx-amt",style:{color:tx.amt>=0?"var(--green)":"var(--red)"}},fmt(tx.amt))
+      );
+      txCard.appendChild(row);
+      if(isOpen){
+        txCard.appendChild(el("div",{className:"tx-expand"},
+          el("div",{className:"tx-full-desc"},tx.desc),
+          el("div",{className:"tx-meta"},tx.date+" · "+tx.type+" · "+tx.acct),
+          el("div",{className:"tx-meta"},"Category: "+tx.cat+" ("+tx.src+")"),
+          el("button",{className:"btn-sm",style:{width:"100%",textAlign:"center",marginTop:"4px"},onclick:function(e){
+            e.stopPropagation();
+            openSheet(tx,allTxs,renderOV);
+          }},"Change category")
+        ));
+      }
+    });
+  });
+
+  if(hiddenCount>0){
+    txCard.appendChild(el("div",{className:"show-more"},
+      el("button",{onclick:function(){cfShowAll=true;renderOV();}},"Show "+hiddenCount+" more days")
+    ));
+  }
+
   root.appendChild(txCard);
 }
 
-// Category picker is now inline in the expanded row
+// Detailed breakdown card (kept for people who want it)
+function countedCard(vd,txs,nMo){
+  var inc={},exp={},intl={},totI=0,totE=0,refundTot=0;
+  txs.forEach(function(t){
+    if(INTERNAL.has(t.cat)){
+      var o=intl[t.cat]||(intl[t.cat]={inn:0,out:0});
+      if(t.amt>0)o.inn+=t.amt;else o.out-=t.amt;
+    } else {
+      var f=flow(t);
+      if(f[0]){inc[t.cat]=(inc[t.cat]||0)+f[0];totI+=f[0];}
+      else {exp[t.cat]=(exp[t.cat]||0)+f[1];totE+=f[1];if(f[1]<0)refundTot-=f[1];}
+    }
+  });
+  var emiContrib=calcPartnerContrib(vd.all,vd.rg);
+  var card=el("div",{className:"card",style:{background:"rgba(255,255,255,0.02)"}});
 
-// ===== MONTHLY OVERVIEW =====
-var moSmooth=true;
-function renderMO(){
-  var root=document.getElementById("monthly-view");
-  root.innerHTML="";
-  if(!cfData){
-    root.appendChild(el("div",{className:"empty",style:{padding:"40px"}},
-      el("div",{className:"empty-icon"},"\u{1F4CA}"),
-      el("p",{style:{color:"var(--muted)"}},"Upload a CSV in the Cash Flow tab first.")
-    ));
-    return;
+  function section(title,total,map){
+    card.appendChild(el("div",{className:"ct-h"},el("span",null,title),el("span",null,fmt(total))));
+    var keys=Object.keys(map).sort(function(a,b){return map[b]-map[a];});
+    if(!keys.length)card.appendChild(el("div",{className:"ct-note"},"Nothing in this period."));
+    keys.forEach(function(c){
+      card.appendChild(el("div",{className:"ct-row"},el("span",null,(CATS[c]||CATS["Other"]).icon+" "+c),el("span",null,fmt(map[c]))));
+    });
   }
-  var vd=viewData(false);
-  var txs=vd.txs;
+  section("Income",totI,inc);
+  section("Expenses",totE,exp);
 
-  // Build monthly data
-  var monthMap={};
-  txs.forEach(function(tx){
-    if(!monthMap[tx.month]) monthMap[tx.month]={income:0,expenses:0,rent:0,otherExp:0};
-    var m=monthMap[tx.month];
-    var isInt=INTERNAL.has(tx.cat);
-    var f=flow(tx);
-    m.income+=f[0];
-    m.expenses+=f[1];
-    if(tx.cat==="Rent & Housing") m.rent+=f[1];
-    else m.otherExp+=f[1];
+  card.appendChild(el("div",{className:"ct-h"},el("span",null,"Internal transfers"),el("span",null,"")));
+  var ik=Object.keys(intl);
+  if(!ik.length)card.appendChild(el("div",{className:"ct-note"},"None."));
+  ik.forEach(function(c){
+    card.appendChild(el("div",{className:"ct-row"},el("span",null,(CATS[c]||CATS["Other"]).icon+" "+c),el("span",null,"in "+fmt(intl[c].inn)+" / out "+fmt(intl[c].out))));
   });
 
-  var months=Object.keys(monthMap).sort();
-  if(months.length===0){
-    root.appendChild(el("div",{className:"empty",style:{padding:"40px"}},
-      el("p",{style:{color:"var(--muted)"}},"No spending data found.")
-    ));
-    return;
-  }
-
-  // Calculate smoothed rent (average rent per month across all months)
-  var avgRent=avgRentAll(vd,false);
-
-  root.appendChild(el("div",{className:"page-header"},
-    el("div",{className:"page-title"},"Monthly"),
-    el("div",null)
-  ));
-  root.appendChild(controls(vd,renderMO,false));
-
-  // Smooth toggle
-  var toggleRow=el("div",{className:"mo-toggle"});
-  toggleRow.appendChild(el("button",{className:"month-chip"+(moSmooth?" active":""),onclick:function(){moSmooth=true;renderMO();}},"Rent smoothed"));
-  toggleRow.appendChild(el("button",{className:"month-chip"+(!moSmooth?" active":""),onclick:function(){moSmooth=false;renderMO();}},"Actual"));
-  root.appendChild(toggleRow);
-
-  if(moSmooth){
-    root.appendChild(el("div",{className:"mo-info"},"Rent is smoothed: instead of showing the full cheque in the months it hits, it spreads your average rent ("+fmt(avgRent)+" AED/mo) evenly across all months. This shows your real monthly burn rate."));
-  }
-
-  // Compute rows
-  var rows=[];
-  var cumSavings=0;
-  var maxBar=0;
-  months.forEach(function(m){
-    var d=monthMap[m];
-    var exp=moSmooth?(d.otherExp+avgRent):d.expenses;
-    var net=d.income-exp;
-    cumSavings+=net;
-    if(d.income>maxBar)maxBar=d.income;
-    if(exp>maxBar)maxBar=exp;
-    rows.push({month:m,income:d.income,expenses:exp,actualExp:d.expenses,rent:d.rent,net:net,cum:cumSavings});
-  });
-  if(!maxBar)maxBar=1;
-
-  // Summary stats
-  var totalInc=0,totalExp=0;
-  rows.forEach(function(r){totalInc+=r.income;totalExp+=r.expenses;});
-  var avgInc=totalInc/rows.length;
-  var avgExp=totalExp/rows.length;
-  var avgNet=avgInc-avgExp;
-
-  root.appendChild(el("div",{className:"stat-row"},
-    el("div",{className:"stat"},el("div",{className:"stat-label"},"Avg Income/mo"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(avgInc))),
-    el("div",{className:"stat"},el("div",{className:"stat-label"},"Avg Spend/mo"),el("div",{className:"stat-val",style:{color:"var(--red)"}},fmt(avgExp))),
-    el("div",{className:"stat"},el("div",{className:"stat-label"},"Avg Saved/mo"),el("div",{className:"stat-val",style:{color:avgNet>=0?"var(--green)":"var(--red)"}},fmt(avgNet))),
-    el("div",{className:"stat"},el("div",{className:"stat-label"},"Cumulative"),el("div",{className:"stat-val",style:{color:cumSavings>=0?"var(--green)":"var(--red)"}},fmt(cumSavings)))
-  ));
-
-  // Monthly table
-  var table=el("div",{className:"card"});
-  table.appendChild(el("div",{className:"mo-row mo-head"},
-    el("div",null,"Month"),
-    el("div",null,""),
-    el("div",{style:{textAlign:"right"}},"In"),
-    el("div",{style:{textAlign:"right"}},"Out"),
-    el("div",{className:"mo-cum"},"Cumul.")
-  ));
-
-  rows.forEach(function(r){
-    var incW=(r.income/maxBar)*100;
-    var expW=(r.expenses/maxBar)*100;
-    var row=el("div",{className:"mo-row"},
-      el("div",{style:{fontWeight:"500"}},fmtMonth(r.month)),
-      el("div",{className:"mo-bar-wrap"},
-        el("div",{className:"mo-bar-inc",style:{width:incW+"%"}}),
-        el("div",{className:"mo-bar-exp",style:{width:expW+"%"}})
-      ),
-      el("div",{className:"mo-val",style:{color:"var(--green)"}},fmt(r.income)),
-      el("div",{className:"mo-net",style:{color:"var(--red)"}},fmt(r.expenses)),
-      el("div",{className:"mo-cum",style:{color:r.cum>=0?"var(--green)":"var(--red)"}},fmt(r.cum))
-    );
-    table.appendChild(row);
-    // Net line
-    table.appendChild(el("div",{style:{textAlign:"right",fontSize:"11px",color:r.net>=0?"var(--green)":"var(--red)",paddingBottom:"4px",fontVariantNumeric:"tabular-nums"}},
-      (r.net>=0?"+ ":"- ")+fmt(Math.abs(r.net))+(moSmooth&&r.rent>0?" (actual rent: "+fmt(r.rent)+")":"")
-    ));
-  });
-  root.appendChild(table);
+  if(emiContrib>0) card.appendChild(el("div",{className:"ct-note"},"Emilia's contribution: "+fmt(emiContrib)+" AED (net of Family Transfers across both accounts)."));
+  if(refundTot>0) card.appendChild(el("div",{className:"ct-note"},"Refunds ("+fmt(refundTot)+") subtracted from expenses, not counted as income."));
+  return card;
 }
 
-// ===== INSIGHTS =====
-// Chart colours were checked for colour-blind separation on the card surface.
-// Green/red (used for text elsewhere) failed that check, so charts use
-// blue = income / saved, orange = spending, red = overspent.
-var VIZ={inc:"#3987e5",exp:"#d95926",neg:"#e66767",grid:"rgba(255,255,255,.07)",axis:"rgba(255,255,255,.22)",ink:"#94a3b8"};
+// ===== TRENDS TAB =====
+var moSmooth=true;
+
+// Chart colours — colour-blind checked
+var VIZ={inc:"#3987e5",exp:"#d95926",neg:"#e66767",grid:"rgba(255,255,255,.06)",axis:"rgba(255,255,255,.18)",ink:"#94a3b8"};
 var SVGNS="http://www.w3.org/2000/svg";
 function sv(tag,attrs,text){
   var e=document.createElementNS(SVGNS,tag);
@@ -725,9 +680,8 @@ function niceMax(v){
   return (f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*p;
 }
 
-// Vertical bars by month. o = {months, width, series:[{name,color,negColor,values}], readout(i), idle}
 function barChart(o){
-  var W=o.width,H=190,L=38,R=4,T=8,B=22,n=o.months.length,ns=o.series.length;
+  var W=o.width,H=170,L=36,R=4,T=8,B=20,n=o.months.length,ns=o.series.length;
   var max=0,min=0;
   o.series.forEach(function(s){s.values.forEach(function(v){if(v>max)max=v;if(v<min)min=v;});});
   var top=niceMax(max),bot=min<0?-niceMax(-min):0,ph=H-T-B;
@@ -745,12 +699,12 @@ function barChart(o){
   var ticks=[0,top/2,top];if(bot<0)ticks.unshift(bot);
   ticks.forEach(function(t){
     svg.appendChild(sv("line",{x1:L,x2:W-R,y1:y(t),y2:y(t),stroke:t===0?VIZ.axis:VIZ.grid,"stroke-width":1}));
-    svg.appendChild(sv("text",{x:L-6,y:y(t)+3.5,"text-anchor":"end",fill:VIZ.ink,"font-size":10},fmtK(t)));
+    svg.appendChild(sv("text",{x:L-4,y:y(t)+3.5,"text-anchor":"end",fill:VIZ.ink,"font-size":9},fmtK(t)));
   });
   var band=(W-L-R)/n,gap=ns>1?2:0;
-  var bw=Math.max(2,Math.min(22,(band*0.72-(ns-1)*gap)/ns)),gw=ns*bw+(ns-1)*gap;
-  var step=Math.max(1,Math.ceil(n/Math.max(1,Math.floor((W-L-R)/46))));
-  var hi=sv("rect",{x:0,y:T,width:band,height:ph,fill:"rgba(255,255,255,.06)",rx:4,visibility:"hidden"});
+  var bw=Math.max(2,Math.min(20,(band*0.72-(ns-1)*gap)/ns)),gw=ns*bw+(ns-1)*gap;
+  var step=Math.max(1,Math.ceil(n/Math.max(1,Math.floor((W-L-R)/44))));
+  var hi=sv("rect",{x:0,y:T,width:band,height:ph,fill:"rgba(255,255,255,.05)",rx:3,visibility:"hidden"});
   svg.appendChild(hi);
   o.months.forEach(function(m,i){
     var gx=L+i*band+(band-gw)/2;
@@ -763,7 +717,7 @@ function barChart(o){
     });
     if(i%step===0){
       var lbl=MNAMES[parseInt(m.slice(5,7))-1]+((i===0||m.slice(5,7)==="01")?" '"+m.slice(2,4):"");
-      svg.appendChild(sv("text",{x:L+i*band+band/2,y:H-6,"text-anchor":"middle",fill:VIZ.ink,"font-size":10},lbl));
+      svg.appendChild(sv("text",{x:L+i*band+band/2,y:H-4,"text-anchor":"middle",fill:VIZ.ink,"font-size":9},lbl));
     }
     var hit=sv("rect",{x:L+i*band,y:0,width:band,height:H,fill:"transparent"});
     function show(){hi.setAttribute("x",L+i*band);hi.setAttribute("visibility","visible");readout.textContent=o.readout(i);}
@@ -778,33 +732,38 @@ function barChart(o){
   return box;
 }
 
-function renderIN(){
-  var root=document.getElementById("insights-view");
+function renderTR(){
+  var root=document.getElementById("trends-view");
   root.innerHTML="";
   if(!cfData){
     root.appendChild(el("div",{className:"empty",style:{padding:"40px"}},
       el("div",{className:"empty-icon"},"\u{1F4CA}"),
-      el("p",{style:{color:"var(--muted)"}},"Upload a CSV in the Cash Flow tab first.")
+      el("p",{style:{color:"var(--muted)"}},"Upload a CSV in the Overview tab first.")
     ));
     return;
   }
-  var vd=viewData(true),txs=vd.txs;
-  root.appendChild(el("div",{className:"page-header"},el("div",{className:"page-title"},"Insights")));
-  root.appendChild(controls(vd,renderIN,true));
-  var toggleRow=el("div",{className:"mo-toggle"});
-  toggleRow.appendChild(el("button",{className:"month-chip"+(moSmooth?" active":""),onclick:function(){moSmooth=true;renderIN();}},"Rent smoothed"));
-  toggleRow.appendChild(el("button",{className:"month-chip"+(!moSmooth?" active":""),onclick:function(){moSmooth=false;renderIN();}},"Actual"));
+  root.appendChild(el("div",{className:"page-header"},el("div",{className:"page-title"},"Trends")));
+
+  // Account filter + time range
+  root.appendChild(acctSeg(renderTR));
+  root.appendChild(timeBar(viewData(true),renderTR));
+
+  // Smooth toggle
+  var toggleRow=el("div",{className:"filter-row"});
+  toggleRow.appendChild(el("button",{className:"month-chip"+(moSmooth?" active":""),onclick:function(){moSmooth=true;renderTR();}},"Rent smoothed"));
+  toggleRow.appendChild(el("button",{className:"month-chip"+(!moSmooth?" active":""),onclick:function(){moSmooth=false;renderTR();}},"Actual"));
   root.appendChild(toggleRow);
 
-  // Per-month totals, using the same rules as Real Income / Real Expenses.
+  var vd=viewData(true),txs=vd.txs;
+
+  // Build insights data
   var mm={},merch={};
   txs.forEach(function(t){
     if(INTERNAL.has(t.cat))return;
     var m=mm[t.month]||(mm[t.month]={inc:0,exp:0,rent:0,cat:{}});
     var f=flow(t);
     if(f[0]){m.inc+=f[0];return;}
-    var a=f[1];
-    m.exp+=a;
+    var a=f[1]; m.exp+=a;
     if(t.cat==="Rent & Housing")m.rent+=a;
     m.cat[t.cat]=(m.cat[t.cat]||0)+a;
     var k=merch[t.key]||(merch[t.key]={name:t.desc,total:0,n:0,cat:t.cat});
@@ -812,11 +771,10 @@ function renderIN(){
   });
   var months=Object.keys(mm).sort(),n=months.length;
   if(!n){
-    root.appendChild(el("div",{className:"card"},el("p",{style:{color:"var(--muted)",fontSize:"14px"}},"No income or spending for this account in the selected period.")));
+    root.appendChild(el("div",{className:"card"},el("p",{style:{color:"var(--muted)",fontSize:"14px"}},"No data for this period.")));
     return;
   }
   var avgRent=avgRentAll(vd,true);
-  // With smoothing on, each month carries the average rent instead of the cheque that landed in it.
   function catVal(m,c){return moSmooth&&c==="Rent & Housing"?avgRent:(mm[m].cat[c]||0);}
   var inc=months.map(function(m){return mm[m].inc;});
   var exp=months.map(function(m){return moSmooth?mm[m].exp-mm[m].rent+avgRent:mm[m].exp;});
@@ -829,62 +787,53 @@ function renderIN(){
   var cats=Object.keys(catTot).sort(function(a,b){return catTot[b]-catTot[a];});
   var last=months[n-1];
 
-  // Headline sentences
+  // Headline insights
   var lines=[];
   if(tInc>0){
     lines.push(tNet>=0
-      ?"You kept "+fmt(tNet)+" AED of "+fmt(tInc)+" AED income, a savings rate of "+(tNet/tInc*100).toFixed(0)+"%."
-      :"You spent "+fmt(-tNet)+" AED more than the "+fmt(tInc)+" AED you earned.");
+      ?"Saved "+fmt(tNet)+" of "+fmt(tInc)+" income ("+(tNet/tInc*100).toFixed(0)+"% rate)."
+      :"Overspent by "+fmt(-tNet)+" beyond "+fmt(tInc)+" income.");
   }
-  if(cats.length&&tExp>0)lines.push("Biggest spending category: "+cats[0]+", "+fmt(catTot[cats[0]])+" AED ("+(catTot[cats[0]]/tExp*100).toFixed(0)+"% of spending).");
+  if(cats.length&&tExp>0)lines.push("Top category: "+cats[0]+" at "+fmt(catTot[cats[0]])+" ("+(catTot[cats[0]]/tExp*100).toFixed(0)+"%).");
   if(n>=3){
-    var up=null,down=null;
-    cats.forEach(function(c){
-      if(c==="Rent & Housing")return;
-      // Only compare categories you spend on regularly; a one-off flight is not a "usual".
-      var seenIn=months.slice(0,n-1).filter(function(m){return mm[m].cat[c]>0;}).length;
-      if(seenIn<Math.ceil((n-1)/2))return;
-      var prior=sum(months.slice(0,n-1).map(function(m){return mm[m].cat[c]||0;}))/(n-1);
-      var d=(mm[last].cat[c]||0)-prior;
-      if(prior>0&&(!up||d>up.d))up={c:c,d:d,prior:prior};
-      if(prior>0&&(!down||d<down.d))down={c:c,d:d,prior:prior};
-    });
-    if(up&&up.d>0)lines.push(fmtMonth(last)+": "+up.c+" was "+fmt(up.prior+up.d)+" AED, "+(up.d/up.prior*100).toFixed(0)+"% above your usual "+fmt(up.prior)+".");
-    if(down&&down.d<0)lines.push(fmtMonth(last)+": "+down.c+" was "+fmt(down.prior+down.d)+" AED, "+(-down.d/down.prior*100).toFixed(0)+"% below your usual "+fmt(down.prior)+".");
     var best=0,worst=0;
     net.forEach(function(v,i){if(v>net[best])best=i;if(v<net[worst])worst=i;});
-    if(best!==worst)lines.push("Best month: "+fmtMonth(months[best])+" ("+(net[best]>=0?"saved ":"overspent ")+fmt(Math.abs(net[best]))+"). Toughest: "+fmtMonth(months[worst])+" ("+(net[worst]>=0?"saved ":"overspent ")+fmt(Math.abs(net[worst]))+").");
+    if(best!==worst)lines.push("Best: "+fmtMonth(months[best])+" (+"+fmt(net[best])+"). Toughest: "+fmtMonth(months[worst])+" ("+(net[worst]>=0?"+":"")+fmt(net[worst])+").");
   }
-  var hl=el("div",{className:"card"},el("div",{className:"viz-title"},"In short"),el("div",{className:"viz-sub"},periodLabel(vd.rg)));
-  var ul=el("ul",{className:"viz-list"});
-  lines.forEach(function(l){ul.appendChild(el("li",null,l));});
-  hl.appendChild(ul);
-  root.appendChild(hl);
+  if(lines.length){
+    var hl=el("div",{className:"card"});
+    hl.appendChild(el("div",{className:"card-title",style:{marginBottom:"8px"}},"Summary · "+periodLabel(vd.rg)));
+    var ul=el("ul",{className:"viz-list"});
+    lines.forEach(function(l){ul.appendChild(el("li",null,l));});
+    hl.appendChild(ul);
+    root.appendChild(hl);
+  }
 
-  var W=Math.max(240,root.clientWidth-42);
-  var smoothNote=moSmooth?" Rent is spread evenly ("+fmt(avgRent)+"/mo, averaged over all uploaded months).":"";
+  if(moSmooth)root.appendChild(el("div",{className:"mo-info"},"Rent smoothed to "+fmt(avgRent)+" AED/mo average."));
 
+  var W=Math.max(240,root.clientWidth-40);
+
+  // Income vs Spending chart
   root.appendChild(el("div",{className:"card"},
-    el("div",{className:"viz-title"},"Income vs spending"),
-    el("div",{className:"viz-sub"},"AED per month. Tap a month for its figures."+smoothNote),
+    el("div",{className:"viz-title"},"Income vs Spending"),
+    el("div",{className:"viz-sub"},"Tap a bar for details."),
     barChart({months:months,width:W,
       series:[{name:"Income",color:VIZ.inc,values:inc},{name:"Spending",color:VIZ.exp,values:exp}],
-      idle:"Average: income "+fmt(tInc/n)+", spending "+fmt(tExp/n)+" per month",
-      readout:function(i){return fmtMonth(months[i])+": income "+fmt(inc[i])+", spending "+fmt(exp[i]);}})
+      idle:"Avg: "+fmt(tInc/n)+" in, "+fmt(tExp/n)+" out",
+      readout:function(i){return fmtMonth(months[i])+": "+fmt(inc[i])+" in, "+fmt(exp[i])+" out";}})
   ));
 
+  // Net savings chart
   root.appendChild(el("div",{className:"card"},
-    el("div",{className:"viz-title"},"Saved each month"),
-    el("div",{className:"viz-sub"},"Income minus spending. Above the line you saved, below it you overspent."+smoothNote),
+    el("div",{className:"viz-title"},"Monthly Savings"),
+    el("div",{className:"viz-sub"},"Above line = saved. Below = overspent."),
     barChart({months:months,width:W,
       series:[{name:"Saved",color:VIZ.inc,negColor:VIZ.neg,values:net}],
-      idle:"Average: "+(tNet>=0?"saved ":"overspent ")+fmt(Math.abs(tNet/n))+" per month",
-      readout:function(i){
-        return fmtMonth(months[i])+": "+(net[i]>=0?"saved ":"overspent ")+fmt(Math.abs(net[i]))+(inc[i]>0?" ("+(net[i]/inc[i]*100).toFixed(0)+"% of income)":"");
-      }})
+      idle:"Avg: "+(tNet>=0?"+":"")+fmt(tNet/n)+"/mo",
+      readout:function(i){return fmtMonth(months[i])+": "+(net[i]>=0?"saved ":"overspent ")+fmt(Math.abs(net[i]));}})
   ));
 
-  // Small multiples: one tile per category, each scaled to its own tallest month.
+  // Category sparklines
   var tiles=el("div",{className:"tiles"});
   cats.slice(0,8).forEach(function(c){
     var vals=months.map(function(m){return catVal(m,c);});
@@ -896,7 +845,7 @@ function renderIN(){
       spark.appendChild(b);
     });
     var diff=avg>0?(lastV-avg)/avg*100:0;
-    var foot=n>1?fmtMonth(last)+": "+fmt(lastV)+(Math.abs(diff)>=1?" ("+(diff>0?"▲ ":"▼ ")+Math.abs(diff).toFixed(0)+"% vs avg)":""):fmtMonth(last);
+    var foot=n>1?fmtMonth(last)+": "+fmt(lastV)+(Math.abs(diff)>=1?" ("+(diff>0?"▲":"▼")+Math.abs(diff).toFixed(0)+"%)":""):fmtMonth(last);
     tiles.appendChild(el("div",{className:"tile"},
       el("div",{className:"tile-name"},(CATS[c]||CATS["Other"]).icon+" "+c),
       el("div",{className:"tile-val"},fmt(avg)," ",el("small",null,"/mo")),
@@ -905,33 +854,133 @@ function renderIN(){
     ));
   });
   root.appendChild(el("div",{className:"card"},
-    el("div",{className:"viz-title"},"Spending by category over time"),
-    el("div",{className:"viz-sub"},"One bar per month, latest month brightest. Each tile is scaled to its own tallest month, so compare shapes, not heights across tiles."),
+    el("div",{className:"viz-title"},"By Category"),
+    el("div",{className:"viz-sub"},"Each tile scaled to its own max. Compare shapes, not heights."),
     tiles
   ));
 
-  var top=Object.keys(merch).map(function(k){return merch[k];}).filter(function(k){return k.total>0;}).sort(function(a,b){return b.total-a.total;}).slice(0,10);
-  var mCard=el("div",{className:"card"},
-    el("div",{className:"viz-title"},"Where the money goes"),
-    el("div",{className:"viz-sub"},"Top "+top.length+" payees by total spent in this period (actual amounts)."));
-  var mMax=top.length?top[0].total:1;
-  top.forEach(function(k){
-    mCard.appendChild(el("div",{className:"bar-row",style:{cursor:"default"}},
-      el("div",{className:"bar-icon"},(CATS[k.cat]||CATS["Other"]).icon),
-      el("div",{className:"bar-name"},k.name),
-      el("div",{className:"bar-track",style:{minWidth:"24px"}},el("div",{className:"bar-fill",style:{width:(k.total/mMax*100)+"%",background:VIZ.exp}})),
-      el("div",{className:"bar-val",style:{color:"var(--fg)"}},fmt(k.total)),
-      el("div",{style:{color:"var(--muted)",fontSize:"11px",flexShrink:"0",width:"26px",textAlign:"right"}},"×"+k.n)
-    ));
+  // Monthly table
+  var monthMap={};
+  txs.forEach(function(tx){
+    if(!monthMap[tx.month]) monthMap[tx.month]={income:0,expenses:0,rent:0,otherExp:0};
+    var m=monthMap[tx.month];
+    var f=flow(tx);
+    m.income+=f[0]; m.expenses+=f[1];
+    if(tx.cat==="Rent & Housing") m.rent+=f[1]; else m.otherExp+=f[1];
   });
-  root.appendChild(mCard);
+  var mMonths=Object.keys(monthMap).sort();
+  if(mMonths.length){
+    var rows=[],cumSavings=0,maxBar=0;
+    mMonths.forEach(function(m){
+      var d=monthMap[m];
+      var e=moSmooth?(d.otherExp+avgRent):d.expenses;
+      var net2=d.income-e;
+      cumSavings+=net2;
+      if(d.income>maxBar)maxBar=d.income;
+      if(e>maxBar)maxBar=e;
+      rows.push({month:m,income:d.income,expenses:e,net:net2,cum:cumSavings,rent:d.rent});
+    });
+    if(!maxBar)maxBar=1;
+
+    var table=el("div",{className:"card"});
+    table.appendChild(el("div",{className:"viz-title",style:{marginBottom:"8px"}},"Monthly Breakdown"));
+    table.appendChild(el("div",{className:"mo-row mo-head"},
+      el("div",null,"Month"),el("div",null,""),
+      el("div",{style:{textAlign:"right"}},"In"),
+      el("div",{style:{textAlign:"right"}},"Out"),
+      el("div",{className:"mo-cum"},"Cumul.")
+    ));
+    rows.forEach(function(r){
+      var incW=(r.income/maxBar)*100;
+      var expW=(r.expenses/maxBar)*100;
+      table.appendChild(el("div",{className:"mo-row"},
+        el("div",{style:{fontWeight:"500",fontSize:"12px"}},fmtMonth(r.month)),
+        el("div",{className:"mo-bar-wrap"},
+          el("div",{className:"mo-bar-inc",style:{width:incW+"%"}}),
+          el("div",{className:"mo-bar-exp",style:{width:expW+"%"}})
+        ),
+        el("div",{className:"mo-val",style:{color:"var(--green)"}},fmt(r.income)),
+        el("div",{className:"mo-net",style:{color:"var(--red)"}},fmt(r.expenses)),
+        el("div",{className:"mo-cum",style:{color:r.cum>=0?"var(--green)":"var(--red)"}},fmt(r.cum))
+      ));
+      table.appendChild(el("div",{style:{textAlign:"right",fontSize:"11px",color:r.net>=0?"var(--green)":"var(--red)",paddingBottom:"2px",fontVariantNumeric:"tabular-nums"}},
+        (r.net>=0?"+ ":"- ")+fmt(Math.abs(r.net))
+      ));
+    });
+    root.appendChild(table);
+  }
+
+  // Top payees
+  var top=Object.keys(merch).map(function(k){return merch[k];}).filter(function(k){return k.total>0;}).sort(function(a,b){return b.total-a.total;}).slice(0,8);
+  if(top.length){
+    var mCard=el("div",{className:"card"});
+    mCard.appendChild(el("div",{className:"viz-title",style:{marginBottom:"8px"}},"Top Payees"));
+    var mMax=top[0].total;
+    top.forEach(function(k){
+      mCard.appendChild(el("div",{className:"bar-row",style:{cursor:"default"}},
+        el("div",{className:"bar-icon"},(CATS[k.cat]||CATS["Other"]).icon),
+        el("div",{className:"bar-name"},k.name),
+        el("div",{className:"bar-track"},el("div",{className:"bar-fill",style:{width:(k.total/mMax*100)+"%",background:VIZ.exp}})),
+        el("div",{className:"bar-val",style:{color:"var(--fg)"}},fmt(k.total)),
+        el("div",{style:{color:"var(--muted)",fontSize:"11px",flexShrink:"0",width:"22px",textAlign:"right"}},"×"+k.n)
+      ));
+    });
+    root.appendChild(mCard);
+  }
 }
-var inResize=null;
-window.addEventListener("resize",function(){
-  if(document.getElementById("insights-view").hidden)return;
-  if(inResize)clearTimeout(inResize);
-  inResize=setTimeout(renderIN,150);
-});
+
+// ===== SETTINGS TAB =====
+function renderST(){
+  var root=document.getElementById("settings-view");
+  root.innerHTML="";
+  root.appendChild(el("div",{className:"page-header"},el("div",{className:"page-title"},"Settings")));
+
+  // Data management
+  var dCard=el("div",{className:"card"});
+  dCard.appendChild(el("div",{className:"card-title",style:{marginBottom:"12px"}},"Data"));
+  if(cfData){
+    dCard.appendChild(el("div",{style:{fontSize:"13px",color:"var(--fg2)",marginBottom:"12px"}},cfData.length+" transactions loaded"));
+  }
+  var fi=el("input",{type:"file",accept:".csv",style:{display:"none"},onchange:function(e){if(e.target.files[0]){handleCSV(e.target.files[0]);e.target.value="";}}});
+  dCard.appendChild(fi);
+  dCard.appendChild(el("button",{className:"btn-sm",style:{width:"100%",marginBottom:"8px",textAlign:"center"},onclick:function(){fi.click();}},"Upload CSV"));
+  if(cfData){
+    dCard.appendChild(el("button",{className:"btn-sm",style:{width:"100%",marginBottom:"8px",textAlign:"center",color:"var(--red)"},onclick:function(){
+      if(!confirm("Delete all transactions? Category rules are kept."))return;
+      cfData=null;cfOv={};remove(SK);renderOV();renderST();
+    }},"Clear all data"));
+  }
+  root.appendChild(dCard);
+
+  // Category rules
+  var ruleCount=Object.keys(cfRules).length;
+  if(ruleCount>0){
+    var rCard=el("div",{className:"card"});
+    rCard.appendChild(el("div",{className:"card-title",style:{marginBottom:"12px"}},"Category Rules"));
+    rCard.appendChild(el("div",{style:{fontSize:"13px",color:"var(--fg2)",marginBottom:"12px"}},ruleCount+" learned rules"));
+    rCard.appendChild(el("button",{className:"btn-sm",style:{width:"100%",textAlign:"center",color:"var(--red)"},onclick:function(){
+      if(!confirm("Reset all category rules?"))return;
+      cfRules={};saveRules();renderOV();renderST();
+    }},"Reset rules"));
+    root.appendChild(rCard);
+  }
+
+  // Private keywords
+  var pkCount=Object.values(privKw).reduce(function(s,a){return s+(Array.isArray(a)?a.length:0);},0);
+  if(pkCount>0){
+    var pCard=el("div",{className:"card"});
+    pCard.appendChild(el("div",{className:"card-title",style:{marginBottom:"12px"}},"Private Keywords"));
+    pCard.appendChild(el("div",{style:{fontSize:"13px",color:"var(--fg2)",marginBottom:"12px"}},pkCount+" private keywords stored on this device"));
+    root.appendChild(pCard);
+  }
+
+  // About
+  var aCard=el("div",{className:"card"});
+  aCard.appendChild(el("div",{className:"card-title",style:{marginBottom:"8px"}},"About"));
+  aCard.appendChild(el("div",{style:{fontSize:"13px",color:"var(--muted)",lineHeight:"1.6"}},
+    "Finance Hub is a private, offline finance tracker. All data is stored on your device using IndexedDB. Nothing is sent to any server."));
+  root.appendChild(aCard);
+}
 
 // ===== TABS =====
 document.querySelectorAll(".tab").forEach(function(tab){
@@ -939,16 +988,16 @@ document.querySelectorAll(".tab").forEach(function(tab){
     document.querySelectorAll(".tab").forEach(function(t){t.classList.remove("active");});
     tab.classList.add("active");
     var t=tab.getAttribute("data-tab");
-    document.getElementById("cashflow-view").hidden=(t!=="cashflow");
-    document.getElementById("monthly-view").hidden=(t!=="monthly");
-    document.getElementById("insights-view").hidden=(t!=="insights");
-    if(t==="cashflow") renderCF();
-    if(t==="monthly") renderMO();
-    if(t==="insights") renderIN();
+    document.getElementById("overview-view").hidden=(t!=="overview");
+    document.getElementById("trends-view").hidden=(t!=="trends");
+    document.getElementById("settings-view").hidden=(t!=="settings");
+    if(t==="overview") renderOV();
+    if(t==="trends") renderTR();
+    if(t==="settings") renderST();
   });
 });
 
-// ===== BACKUP (export / import) =====
+// ===== BACKUP =====
 var backupTimer=null;
 function backupMsg(t){
   var m=document.getElementById("backup-msg");
@@ -975,8 +1024,6 @@ importFile.onchange=function(){
   reader.onload=function(){
     var p;
     try{p=JSON.parse(reader.result);}catch(e){p=null;}
-    // A file may hold any of: transactions, category rules, private keywords.
-    // Only the parts present are replaced.
     var hasTx=p&&p.transactions&&Array.isArray(p.transactions.data);
     var hasRules=p&&p.rules&&typeof p.rules==="object"&&Object.keys(p.rules).length>0;
     var hasKw=p&&p.privateKeywords&&typeof p.privateKeywords==="object"&&Object.keys(p.privateKeywords).length>0;
@@ -1002,17 +1049,25 @@ importFile.onchange=function(){
       saveRules();
       parts.push(Object.keys(p.rules).length+" category rules");
     }
-    renderCF();
-    if(!document.getElementById("monthly-view").hidden)renderMO();
-    if(!document.getElementById("insights-view").hidden)renderIN();
+    renderOV();
+    if(!document.getElementById("trends-view").hidden)renderTR();
+    if(!document.getElementById("settings-view").hidden)renderST();
     backupMsg("Restored: "+parts.join(", ")+".");
   };
   reader.readAsText(f);
 };
 
+// ===== RESIZE =====
+var inResize=null;
+window.addEventListener("resize",function(){
+  if(!document.getElementById("trends-view").hidden){
+    if(inResize)clearTimeout(inResize);
+    inResize=setTimeout(renderTR,150);
+  }
+});
+
 // ===== START =====
 load(PK).then(function(p){if(p){privKw=p;applyPrivKw();}}).then(initCF);
-// Ask the browser not to evict our storage under pressure.
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
 if("serviceWorker" in navigator){
   window.addEventListener("load",function(){
