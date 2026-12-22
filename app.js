@@ -12,7 +12,6 @@ var CATS = {
   "Government & Admin":{icon:"\u{1F3DB}️",color:"#64748b",kw:["Smart Dubai Government","Expert Attestation"]},
   "Savings Transfer":{icon:"\u{1F3E6}",color:"#0ea5e9",kw:["FlexiSavings","FlexiSaver","Colchon","Fixed Saving","Interactive Brokers","New house","to Flex","Flex to"]},
   "Family Transfer":{icon:"\u{1F468}‍\u{1F469}‍\u{1F467}",color:"#d946ef",kw:["Family account"]},
-  "Partner Contribution":{icon:"\u{1F91D}",color:"#c084fc",kw:[]},
   "Interest & Cashback":{icon:"✨",color:"#10b981",kw:["Interest","Cashback reward"]},
   "Credit Card":{icon:"\u{1F4B3}",color:"#e879f9",kw:["Credit Repayment"]},
   "Subscriptions":{icon:"\u{1F4F1}",color:"#6366f1",kw:["Netflix","Spotify","Apple","Google Storage","ChatGPT","Promotional Campaign for Digital Subscriptions"]},
@@ -20,7 +19,7 @@ var CATS = {
   "Fees":{icon:"\u{1F4CB}",color:"#ef4444",kw:["fee","Fees"]},
   "Other":{icon:"\u{1F4E6}",color:"#94a3b8",kw:[]},
 };
-var INTERNAL = new Set(["Savings Transfer","Family Transfer","Personal Transfer"]);
+var INTERNAL = new Set(["Savings Transfer","Family Transfer","Personal Transfer","Partner Contribution"]);
 var MNAMES = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 var SK = "finance-hub-data";
 var RK = "finance-hub-rules";
@@ -220,10 +219,24 @@ function processTxs(){
 // in an income category; in a spending category it is a refund and reduces
 // that category's expenses (so the expense part can be negative).
 var INCOME_CATS=new Set(["Salary","Interest & Cashback","Other"]);
+var FAMILY_CATS=new Set(["Family Transfer","Partner Contribution"]);
 function flow(t){
   if(INTERNAL.has(t.cat))return [0,0];
   if(t.amt>0&&INCOME_CATS.has(t.cat))return [t.amt,0];
   return [0,-t.amt];
+}
+// Household entity: Emilia's contribution = net of all Family Transfer +
+// Partner Contribution across BOTH accounts. Pedro's transfers appear on
+// both sides and cancel out; Emilia's appear only once (positive on the
+// receiving account) so the net = what she put in.
+function calcPartnerContrib(allTxs,rg){
+  var net=0;
+  allTxs.forEach(function(t){
+    if(!t.isSpend)return;
+    if(t.month<rg.from||t.month>rg.to)return;
+    if(FAMILY_CATS.has(t.cat)) net+=t.amt;
+  });
+  return Math.max(net,0);
 }
 
 // ===== SHARED VIEW: account filter + timeframe =====
@@ -331,10 +344,11 @@ function countedCard(vd,txs,nMo){
       else {exp[t.cat]=(exp[t.cat]||0)+f[1];totE+=f[1];if(f[1]<0)refundTot-=f[1];}
     }
   });
+  var emiContrib=calcPartnerContrib(vd.all,vd.rg);
   var otherAccts=vd.all.filter(function(t){return !t.isSpend&&t.month>=vd.rg.from&&t.month<=vd.rg.to;}).length;
   var acctText=cfFilter==="personal"?"Current account only. Joint transactions are left out."
     :cfFilter==="joint"?"Joint account only. Current account transactions are left out."
-    :"Your total picture: salary in, all spending out, transfers between accounts netted out.";
+    :"Household view: your salary + Emilia's contribution in, all spending out.";
   var card=el("div",{className:"card"});
   card.appendChild(el("div",{className:"ct-row"},el("span",null,"Accounts"),el("span",{style:{fontFamily:"inherit",whiteSpace:"normal",textAlign:"right"}},acctText)));
   card.appendChild(el("div",{className:"ct-row"},el("span",null,"Period"),el("span",{style:{fontFamily:"inherit",whiteSpace:"normal",textAlign:"right"}},periodLabel(vd.rg)+" ("+nMo+(nMo===1?" month":" months")+" with data)")));
@@ -356,11 +370,13 @@ function countedCard(vd,txs,nMo){
   ik.forEach(function(c){
     card.appendChild(el("div",{className:"ct-row"},el("span",null,(CATS[c]||CATS["Other"]).icon+" "+c),el("span",null,"in "+fmt(intl[c].inn)+" / out "+fmt(intl[c].out))));
   });
-  var notes=["Savings Transfer, Family Transfer and Personal Transfer are treated as moving your own money, so they count as neither income nor expense."];
+
+  var notes=[];
+  notes.push("Household entity model: all money between you, Emilia, and the joint account is under Family Transfer. These are internal — not income, not expenses.");
+  if(emiContrib>0) notes.push("Emilia's contribution ("+fmt(emiContrib)+" AED) is calculated automatically: it's the net of all Family Transfers across both accounts. Your transfers show on both sides and cancel out; Emilia's show only once.");
   notes.push("Savings and other non-current accounts are never counted"+(otherAccts?" ("+otherAccts+" transactions in this period).":"."));
-  var partnerAmt=exp["Partner Contribution"]||0;
-  if(partnerAmt<0) notes.push("Partner Contribution reduces your expenses by "+fmt(-partnerAmt)+" — that's money your partner put into the joint account that funded shared spending.");
-  notes.push("Refunds and partner contributions are subtracted from expenses rather than counted as income"+(refundTot>0?" ("+fmt(refundTot)+" total offset in this period).":".")+" Money received under Salary, Interest & Cashback or Other counts as income.");
+  notes.push("Refunds are subtracted from expenses, not counted as income"+(refundTot>0?" ("+fmt(refundTot)+" total offset).":"."));
+  notes.push("To recategorize: tap a category, tap a transaction, then pick the right category. The app learns your rules.");
   notes.forEach(function(n){card.appendChild(el("div",{className:"ct-note"},n));});
   return card;
 }
@@ -426,23 +442,37 @@ function renderCF(){
 
   root.appendChild(controls(vd,renderCF,true));
 
-  // Joint view gets its own hero stats: Pedro's contributions, Emilia's, and real expenses.
+  // Household entity: calculate Emilia's contribution across ALL accounts
+  // (Pedro's transfers cancel out; Emilia's show only once = her contribution)
+  var emiContrib=calcPartnerContrib(vd.all,vd.rg);
+
   if(cfFilter==="joint"){
-    var jPedro=0,jPartner=0,jExp=0;
+    // Joint view: total in, Emilia's share, real expenses, balance
+    var jTotalIn=0,jExp=0;
     txs.forEach(function(tx){
-      if(tx.cat==="Family Transfer"&&tx.amt>0) jPedro+=tx.amt;
-      else if(tx.cat==="Partner Contribution"&&tx.amt>0) jPartner+=tx.amt;
+      if(FAMILY_CATS.has(tx.cat)&&tx.amt>0) jTotalIn+=tx.amt;
       else { var f=flow(tx); jExp+=f[1]; }
     });
-    var jTotal=jPedro+jPartner;
-    var jBalance=jTotal-jExp;
+    var jBalance=jTotalIn-jExp;
     root.appendChild(el("div",{className:"stat-row"},
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Pedro's contributions"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(jPedro)+" AED")),
-      el("div",{className:"stat"},el("div",{className:"stat-label"},"Emilia's contributions"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(jPartner)+" AED")),
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Total In"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(jTotalIn)+" AED")),
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Emilia's Share"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(emiContrib)+" AED")),
       el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Expenses"),el("div",{className:"stat-val",style:{color:"var(--red)"}},fmt(jExp)+" AED")),
       el("div",{className:"stat"},el("div",{className:"stat-label"},"Balance"),el("div",{className:"stat-val",style:{color:jBalance>=0?"var(--green)":"var(--red)"}},fmt(jBalance)+" AED"))
     ));
+  } else if(cfFilter==="all"){
+    // My Money view: income, Emilia's contribution, real spending, net
+    var realSpend=dExp;
+    var adjNet=dInc+emiContrib-dExp;
+    var adjRate=dInc+emiContrib>0?((adjNet/(dInc+emiContrib))*100).toFixed(1):"0";
+    root.appendChild(el("div",{className:"stat-row"},
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Your Income"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(dInc)+" AED")),
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Emilia's Contribution"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(emiContrib)+" AED")),
+      el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Spending"),el("div",{className:"stat-val",style:{color:"var(--red)"}},fmt(dExp)+" AED")),
+      el("div",{className:"stat"},el("div",{className:"stat-label"},nMo>1?"Net (avg/mo)":"Net"),el("div",{className:"stat-val",style:{color:adjNet>=0?"var(--green)":"var(--red)"}},fmt(nMo>1?adjNet/nMo:adjNet)+" AED"))
+    ));
   } else {
+    // Current Only view: standard stats (no partner contribution applies)
     root.appendChild(el("div",{className:"stat-row"},
       el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Income"),el("div",{className:"stat-val",style:{color:"var(--green)"}},fmt(dInc)+" AED")),
       el("div",{className:"stat"},el("div",{className:"stat-label"},"Real Expenses"),el("div",{className:"stat-val",style:{color:"var(--red)"}},fmt(dExp)+" AED")),
