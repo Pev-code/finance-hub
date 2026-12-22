@@ -371,6 +371,12 @@ function acctSeg(rerender){
 function renderOV(){
   var root=document.getElementById("overview-view");
   root.innerHTML="";
+  try { _renderOV(root); } catch(e) {
+    console.error("renderOV error:",e);
+    root.innerHTML='<div style="padding:40px 20px;color:#fb7185;font-size:14px;word-break:break-word"><b>Render error:</b><br>'+e.message+'<br><pre style="font-size:11px;color:#a1a1aa;margin-top:8px;white-space:pre-wrap">'+e.stack+'</pre></div>';
+  }
+}
+function _renderOV(root){
   if(!cfData){
     var fi=el("input",{type:"file",accept:".csv",style:{display:"none"},onchange:function(e){if(e.target.files[0])handleCSV(e.target.files[0]);}});
     root.appendChild(el("div",{className:"empty"},
@@ -1067,7 +1073,11 @@ window.addEventListener("resize",function(){
 });
 
 // ===== START =====
-load(PK).then(function(p){if(p){privKw=p;applyPrivKw();}}).then(initCF);
+load(PK).then(function(p){if(p){privKw=p;applyPrivKw();}}).then(initCF).catch(function(err){
+  console.error("Startup error:",err);
+  var root=document.getElementById("overview-view");
+  if(root){root.innerHTML='<div style="padding:40px 20px;color:#fb7185;font-size:14px;word-break:break-word"><b>Error loading app:</b><br>'+String(err)+'<br><br>Try clearing site data in Safari Settings → Advanced → Website Data, then reload.</div>';}
+});
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
 if("serviceWorker" in navigator){
   window.addEventListener("load",function(){
