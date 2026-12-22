@@ -235,7 +235,7 @@ function calcPartnerContrib(allTxs,rg){
 }
 
 // ===== SHARED VIEW =====
-var rgPreset="1", rgFrom=null, rgTo=null;
+var rgPreset="1", rgFrom=null, rgTo=null, rgSingleIdx=null;
 var PRESETS=[["1","This month"],["3","3 mo"],["6","6 mo"],["12","12 mo"],["ytd","YTD"],["all","All"]];
 
 function addMonths(m,n){
@@ -246,6 +246,11 @@ function addMonths(m,n){
 function resolveRange(months){
   if(!months.length)return {from:"0000-00",to:"9999-99"};
   var first=months[0],last=months[months.length-1],from=first,to=last;
+  if(rgPreset==="1"&&rgSingleIdx!==null){
+    // Single-month navigation: show the month at rgSingleIdx
+    var idx=Math.max(0,Math.min(rgSingleIdx,months.length-1));
+    return {from:months[idx],to:months[idx]};
+  }
   if(rgPreset==="custom"&&months.indexOf(rgFrom)>=0&&months.indexOf(rgTo)>=0){from=rgFrom;to=rgTo;}
   else if(rgPreset==="ytd")from=last.slice(0,4)+"-01";
   else if(rgPreset!=="all"&&rgPreset!=="custom")from=addMonths(last,-((parseInt(rgPreset)||1)-1));
@@ -330,9 +335,30 @@ function timeBar(vd,rerender){
   if(!months.length)return box;
   var row=el("div",{className:"time-bar"});
   PRESETS.forEach(function(p){
-    row.appendChild(el("button",{className:"time-chip"+(rgPreset===p[0]?" active":""),onclick:function(){rgPreset=p[0];rerender();}},p[1]));
+    var label=p[1];
+    // When navigating single months, show the month name instead of "This month"
+    if(p[0]==="1"&&rgSingleIdx!==null){
+      var si=Math.max(0,Math.min(rgSingleIdx,months.length-1));
+      label=fmtMonth(months[si]);
+    }
+    row.appendChild(el("button",{className:"time-chip"+(rgPreset===p[0]?" active":""),onclick:function(){
+      rgPreset=p[0];
+      if(p[0]!=="1")rgSingleIdx=null; // reset single-month nav when picking another preset
+      rerender();
+    }},label));
   });
   box.appendChild(row);
+
+  // Single-month navigation arrows
+  if(rgPreset==="1"){
+    var curIdx=rgSingleIdx!==null?Math.max(0,Math.min(rgSingleIdx,months.length-1)):months.length-1;
+    var prev1=el("button",{className:"time-step",onclick:function(){rgSingleIdx=curIdx-1;rerender();}},"‹");
+    var next1=el("button",{className:"time-step",onclick:function(){rgSingleIdx=curIdx+1;rerender();}},"›");
+    prev1.disabled=curIdx<=0;
+    next1.disabled=curIdx>=months.length-1;
+    var monthLabel=el("span",{style:{fontSize:"13px",color:"var(--fg2)",fontWeight:"500",minWidth:"80px",textAlign:"center"}},fmtMonth(months[curIdx]));
+    box.appendChild(el("div",{className:"time-custom"},prev1,monthLabel,next1));
+  }
 
   // Custom pickers (show when preset is custom or always for navigation)
   if(rgPreset==="custom"||rgPreset==="all"){
