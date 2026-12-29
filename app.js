@@ -297,14 +297,18 @@ function viewData(useAcct){
   return {all:all,months:months,rg:rg,txs:txs};
 }
 function avgRentAll(vd,useAcct){
-  var tot=0;
+  var tot=0,firstRentMonth=null;
   vd.all.forEach(function(t){
     if(!t.isSpend||t.amt>=0||t.cat!=="Rent & Housing")return;
     if(useAcct&&cfFilter==="personal"&&t.acct!=="Current")return;
     if(useAcct&&cfFilter==="joint"&&t.acct!=="Joint Current")return;
     tot-=t.amt;
+    if(!firstRentMonth||t.month<firstRentMonth)firstRentMonth=t.month;
   });
-  return vd.months.length?tot/vd.months.length:0;
+  if(!firstRentMonth||!vd.months.length)return 0;
+  // Count only months from the first rent payment onwards
+  var rentMonths=vd.months.filter(function(m){return m>=firstRentMonth;});
+  return rentMonths.length?tot/rentMonths.length:0;
 }
 function periodLabel(rg){return rg.from===rg.to?fmtMonth(rg.from):fmtMonth(rg.from)+" – "+fmtMonth(rg.to);}
 
