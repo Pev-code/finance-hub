@@ -305,10 +305,9 @@ function avgRentAll(vd,useAcct){
     tot-=t.amt;
     if(!firstRentMonth||t.month<firstRentMonth)firstRentMonth=t.month;
   });
-  if(!firstRentMonth||!vd.months.length)return 0;
-  // Count only months from the first rent payment onwards
+  if(!firstRentMonth||!vd.months.length)return {avg:0,from:null};
   var rentMonths=vd.months.filter(function(m){return m>=firstRentMonth;});
-  return rentMonths.length?tot/rentMonths.length:0;
+  return {avg:rentMonths.length?tot/rentMonths.length:0,from:firstRentMonth};
 }
 function periodLabel(rg){return rg.from===rg.to?fmtMonth(rg.from):fmtMonth(rg.from)+" – "+fmtMonth(rg.to);}
 
@@ -838,16 +837,17 @@ function renderTR(){
     root.appendChild(el("div",{className:"card"},el("p",{style:{color:"var(--muted)",fontSize:"14px"}},"No data for this period.")));
     return;
   }
-  var avgRent=avgRentAll(vd,true);
-  function catVal(m,c){return moSmooth&&c==="Rent & Housing"?avgRent:(mm[m].cat[c]||0);}
+  var rentInfo=avgRentAll(vd,true),avgRent=rentInfo.avg,rentFrom=rentInfo.from;
+  function isRentMonth(m){return rentFrom&&m>=rentFrom;}
+  function catVal(m,c){return moSmooth&&c==="Rent & Housing"&&isRentMonth(m)?avgRent:(mm[m].cat[c]||0);}
   var inc=months.map(function(m){return mm[m].inc;});
-  var exp=months.map(function(m){return moSmooth?mm[m].exp-mm[m].rent+avgRent:mm[m].exp;});
+  var exp=months.map(function(m){return moSmooth&&isRentMonth(m)?mm[m].exp-mm[m].rent+avgRent:mm[m].exp;});
   var net=months.map(function(m,i){return inc[i]-exp[i];});
   function sum(a){return a.reduce(function(s,v){return s+v;},0);}
   var tInc=sum(inc),tExp=sum(exp),tNet=tInc-tExp;
   var catTot={};
   months.forEach(function(m){Object.keys(mm[m].cat).forEach(function(c){catTot[c]=(catTot[c]||0)+mm[m].cat[c];});});
-  if(moSmooth&&avgRent>0)catTot["Rent & Housing"]=avgRent*n;
+  if(moSmooth&&avgRent>0){var nRent=months.filter(isRentMonth).length;catTot["Rent & Housing"]=avgRent*nRent;}
   var cats=Object.keys(catTot).sort(function(a,b){return catTot[b]-catTot[a];});
   var last=months[n-1];
 
