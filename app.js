@@ -245,6 +245,22 @@ function processTxs(){
   });
 }
 
+function oprSyntheticTxs(){
+  var out=[];
+  oprItems.forEach(function(item){
+    var m=item.from;
+    while(m<=item.to){
+      out.push({key:"opr-rent",src:"off-platform",id:"opr-"+m,amt:-item.amount,
+        date:m+"-15",desc:"Off-platform rent (other bank)",type:"Debit",
+        acct:"Current",cat:"Rent & Housing",month:m,isSpend:true,synthetic:true});
+      var y=parseInt(m.slice(0,4)),mo=parseInt(m.slice(5,7))+1;
+      if(mo>12){mo=1;y++;}
+      m=y+"-"+(mo<10?"0":"")+mo;
+    }
+  });
+  return out;
+}
+
 var INCOME_CATS=new Set(["Salary","Interest & Cashback","Other"]);
 var FAMILY_CATS=new Set(["Family Transfer","Partner Contribution"]);
 function flow(t){
@@ -291,7 +307,7 @@ function resolveRange(months){
   return {from:from,to:to};
 }
 function viewData(useAcct){
-  var all=processTxs();
+  var all=processTxs().concat(oprSyntheticTxs());
   var spend=all.filter(function(t){return t.isSpend;});
   var seen={},months=[];
   spend.forEach(function(t){if(!seen[t.month]){seen[t.month]=1;months.push(t.month);}});
@@ -310,20 +326,6 @@ function avgRentAll(vd,useAcct){
     if(useAcct&&cfFilter==="joint"&&t.acct!=="Joint Current")return;
     tot-=t.amt;
     if(!firstRentMonth||t.month<firstRentMonth)firstRentMonth=t.month;
-  });
-  // Add off-platform rent (paid from other accounts)
-  oprItems.forEach(function(item){
-    var m=item.from;
-    while(m<=item.to){
-      if(m>=vd.rg.from&&m<=vd.rg.to){
-        tot+=item.amount;
-        if(!firstRentMonth||m<firstRentMonth)firstRentMonth=m;
-      }
-      // increment month
-      var y=parseInt(m.slice(0,4)),mo=parseInt(m.slice(5,7))+1;
-      if(mo>12){mo=1;y++;}
-      m=y+"-"+(mo<10?"0":"")+mo;
-    }
   });
   if(!firstRentMonth||!vd.months.length)return {avg:0,from:null};
   var rentMonths=vd.months.filter(function(m){return m>=firstRentMonth;});
