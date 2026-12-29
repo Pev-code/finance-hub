@@ -2,8 +2,8 @@
 // Network-first for HTML and JS (always get the latest code), cache-first
 // for fonts and icons (they rarely change). This guarantees that code
 // updates land on the very next app open.
-var CACHE = "finance-hub-v9";
-var CORE = ["./", "index.html", "app.js?v=8", "manifest.json", "icons/icon-192.png", "icons/icon-512.png"];
+var CACHE = "finance-hub-v10";
+var CORE = ["./", "index.html", "app.js?v=9", "manifest.json", "icons/icon-192.png", "icons/icon-512.png", "pdf-parser.mjs", "lib/pdf.min.mjs", "lib/pdf.worker.min.mjs"];
 var FONTS_CSS = "https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap";
 var FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 
@@ -32,7 +32,7 @@ self.addEventListener("fetch", function (event) {
   if (!sameOrigin && FONT_HOSTS.indexOf(url.hostname) === -1) return;
 
   // Fonts and icons: cache-first (they rarely change).
-  if (!sameOrigin || /\.(png|ico|woff2?)(\?|$)/.test(url.pathname)) {
+  if (!sameOrigin || /\.(png|ico|woff2?)(\?|$)/i.test(url.pathname)) {
     event.respondWith(
       caches.open(CACHE).then(function (cache) {
         return cache.match(req).then(function (cached) {

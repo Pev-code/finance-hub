@@ -182,22 +182,42 @@ function initCF(){
 }
 function saveCF(){if(cfData)save(SK,{data:cfData,overrides:cfOv});}
 
-function handleCSV(file){
-  var reader=new FileReader();
-  reader.onload=function(ev){
-    var newRows=parseCSV(ev.target.result);
-    if(!cfData||cfData.length===0){
-      cfData=newRows;
-      cfBanner="Imported "+newRows.length+" transactions";
-    } else {
-      var r=dedup(cfData,newRows);
-      cfBanner="Added "+r.added+" new, skipped "+r.skipped+" duplicates ("+cfData.length+" total)";
-    }
-    cfMonth=null;saveCF();renderOV();
-    if(cfBannerTimer)clearTimeout(cfBannerTimer);
-    cfBannerTimer=setTimeout(function(){cfBanner=null;renderOV();},5000);
-  };
-  reader.readAsText(file);
+function importRows(newRows){
+  if(!cfData||cfData.length===0){
+    cfData=newRows;
+    cfBanner="Imported "+newRows.length+" transactions";
+  } else {
+    var r=dedup(cfData,newRows);
+    cfBanner="Added "+r.added+" new, skipped "+r.skipped+" duplicates ("+cfData.length+" total)";
+  }
+  cfMonth=null;saveCF();renderOV();
+  if(cfBannerTimer)clearTimeout(cfBannerTimer);
+  cfBannerTimer=setTimeout(function(){cfBanner=null;renderOV();},5000);
+}
+
+function handleFile(file){
+  if(file.name.toLowerCase().endsWith(".pdf")||file.type==="application/pdf"){
+    var reader=new FileReader();
+    reader.onload=function(ev){
+      cfBanner="Parsing PDF statement…";renderOV();
+      import("./pdf-parser.mjs").then(function(mod){
+        return mod.parsePDF(ev.target.result);
+      }).then(function(rows){
+        importRows(rows.map(keepFields));
+      }).catch(function(err){
+        cfBanner="PDF import failed: "+err.message;renderOV();
+        if(cfBannerTimer)clearTimeout(cfBannerTimer);
+        cfBannerTimer=setTimeout(function(){cfBanner=null;renderOV();},8000);
+      });
+    };
+    reader.readAsArrayBuffer(file);
+  } else {
+    var reader2=new FileReader();
+    reader2.onload=function(ev){
+      importRows(parseCSV(ev.target.result));
+    };
+    reader2.readAsText(file);
+  }
 }
 
 function processTxs(){
@@ -410,13 +430,13 @@ function renderOV(){
 }
 function _renderOV(root){
   if(!cfData){
-    var fi=el("input",{type:"file",accept:".csv",style:{display:"none"},onchange:function(e){if(e.target.files[0])handleCSV(e.target.files[0]);}});
+    var fi=el("input",{type:"file",accept:".csv,.pdf",style:{display:"none"},onchange:function(e){if(e.target.files[0])handleFile(e.target.files[0]);}});
     root.appendChild(el("div",{className:"empty"},
       el("div",{className:"empty-icon"},"\u{1F4B8}"),
       el("h2",null,"Finance Hub"),
       el("p",null,"Upload your WIO bank statement to get started."),
       fi,
-      el("button",{className:"btn",onclick:function(){fi.click();}},"Upload CSV")
+      el("button",{className:"btn",onclick:function(){fi.click();}},"Upload statement")
     ));
     return;
   }
@@ -446,7 +466,7 @@ function _renderOV(root){
   var dNet=totInc-totExp;
   var emiContrib=calcPartnerContrib(vd.all,vd.rg);
 
-  var fi2=el("input",{type:"file",accept:".csv",style:{display:"none"},onchange:function(e){if(e.target.files[0]){handleCSV(e.target.files[0]);e.target.value="";}}});
+  var fi2=el("input",{type:"file",accept:".csv,.pdf",style:{display:"none"},onchange:function(e){if(e.target.files[0]){handleFile(e.target.files[0]);e.target.value="";}}});
   root.appendChild(fi2);
 
   if(cfBanner)root.appendChild(el("div",{className:"banner"},cfBanner));
@@ -979,9 +999,9 @@ function renderST(){
   if(cfData){
     dCard.appendChild(el("div",{style:{fontSize:"13px",color:"var(--fg2)",marginBottom:"12px"}},cfData.length+" transactions loaded"));
   }
-  var fi=el("input",{type:"file",accept:".csv",style:{display:"none"},onchange:function(e){if(e.target.files[0]){handleCSV(e.target.files[0]);e.target.value="";}}});
+  var fi=el("input",{type:"file",accept:".csv,.pdf",style:{display:"none"},onchange:function(e){if(e.target.files[0]){handleFile(e.target.files[0]);e.target.value="";}}});
   dCard.appendChild(fi);
-  dCard.appendChild(el("button",{className:"btn-sm",style:{width:"100%",marginBottom:"8px",textAlign:"center"},onclick:function(){fi.click();}},"Upload CSV"));
+  dCard.appendChild(el("button",{className:"btn-sm",style:{width:"100%",marginBottom:"8px",textAlign:"center"},onclick:function(){fi.click();}},"Upload statement"));
   if(cfData){
     dCard.appendChild(el("button",{className:"btn-sm",style:{width:"100%",marginBottom:"8px",textAlign:"center",color:"var(--red)"},onclick:function(){
       if(!confirm("Delete all transactions? Category rules are kept."))return;
