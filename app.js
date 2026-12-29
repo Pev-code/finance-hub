@@ -680,15 +680,22 @@ function _renderOV(root){
       );
       txCard.appendChild(row);
       if(isOpen){
-        txCard.appendChild(el("div",{className:"tx-expand"},
+        var expandContent=[
           el("div",{className:"tx-full-desc"},tx.desc),
           el("div",{className:"tx-meta"},tx.date+" · "+tx.type+" · "+tx.acct),
-          el("div",{className:"tx-meta"},"Category: "+tx.cat+" ("+tx.src+")"),
-          el("button",{className:"btn-sm",style:{width:"100%",textAlign:"center",marginTop:"4px"},onclick:function(e){
+          el("div",{className:"tx-meta"},"Category: "+tx.cat+" ("+tx.src+")")
+        ];
+        if(!tx.synthetic){
+          expandContent.push(el("button",{className:"btn-sm",style:{width:"100%",textAlign:"center",marginTop:"4px"},onclick:function(e){
             e.stopPropagation();
             openSheet(tx,allTxs,renderOV);
-          }},"Change category")
-        ));
+          }},"Change category"));
+        } else {
+          expandContent.push(el("div",{className:"tx-meta",style:{fontStyle:"italic"}},"Managed in Settings → Off-Platform Rent"));
+        }
+        var expDiv=el("div",{className:"tx-expand"});
+        expandContent.forEach(function(c){expDiv.appendChild(c);});
+        txCard.appendChild(expDiv);
       }
     });
   });
@@ -864,9 +871,23 @@ function renderTR(){
   function catVal(m,c){return moSmooth&&c==="Rent & Housing"&&isRentMonth(m)?avgRent:(mm[m].cat[c]||0);}
   var inc=months.map(function(m){return mm[m].inc;});
   var exp=months.map(function(m){return moSmooth&&isRentMonth(m)?mm[m].exp-mm[m].rent+avgRent:mm[m].exp;});
-  var net=months.map(function(m,i){return inc[i]-exp[i];});
   function sum(a){return a.reduce(function(s,v){return s+v;},0);}
-  var tInc=sum(inc),tExp=sum(exp),tNet=tInc-tExp;
+  // Partner contributions per month (All view only, to match Overview)
+  var emiByMonth={},emiC=0;
+  if(cfFilter==="all"){
+    vd.all.forEach(function(t){
+      if(!t.isSpend)return;
+      if(t.month<vd.rg.from||t.month>vd.rg.to)return;
+      if(FAMILY_CATS.has(t.cat)&&t.amt>0){
+        emiByMonth[t.month]=(emiByMonth[t.month]||0)+t.amt;
+        emiC+=t.amt;
+      }
+    });
+  }
+  var tInc=sum(inc),tExp=sum(exp);
+  var tNet=tInc+emiC-tExp;
+  // Adjust net per month to include partner contributions
+  var net=months.map(function(m,i){return inc[i]+(emiByMonth[m]||0)-exp[i];});
   var catTot={};
   months.forEach(function(m){Object.keys(mm[m].cat).forEach(function(c){catTot[c]=(catTot[c]||0)+mm[m].cat[c];});});
   if(moSmooth&&avgRent>0){var nRent=months.filter(isRentMonth).length;catTot["Rent & Housing"]=avgRent*nRent;}
@@ -875,10 +896,11 @@ function renderTR(){
 
   // Headline insights
   var lines=[];
-  if(tInc>0){
+  var totalIn=tInc+emiC;
+  if(totalIn>0){
     lines.push(tNet>=0
-      ?"Saved "+fmt(tNet)+" of "+fmt(tInc)+" income ("+(tNet/tInc*100).toFixed(0)+"% rate)."
-      :"Overspent by "+fmt(-tNet)+" beyond "+fmt(tInc)+" income.");
+      ?"Saved "+fmt(tNet)+" of "+fmt(totalIn)+" income"+(emiC>0?" (incl. Emilia)":"")+" ("+(tNet/totalIn*100).toFixed(0)+"% rate)."
+      :"Overspent by "+fmt(-tNet)+" beyond "+fmt(totalIn)+" income"+(emiC>0?" (incl. Emilia)":"")+".");
   }
   if(cats.length&&tExp>0)lines.push("Top category: "+cats[0]+" at "+fmt(catTot[cats[0]])+" ("+(catTot[cats[0]]/tExp*100).toFixed(0)+"%).");
   if(n>=3){
@@ -905,13 +927,13 @@ function renderTR(){
     el("div",{className:"viz-sub"},"Tap a bar for details."),
     barChart({months:months,width:W,
       series:[{name:"Income",color:VIZ.inc,values:inc},{name:"Spending",color:VIZ.exp,values:exp}],
-      idle:"Avg: "+fmt(tInc/n)+" in, "+fmt(tExp/n)+" out",
-      readout:function(i){return fmtMonth(months[i])+": "+fmt(inc[i])+" in, "+fmt(exp[i])+" out";}})
+      idle:"Avg: "+fmt(totalIn/n)+" in, "+fmt(tExp/n)+" out",
+      readout:function(i){return fmtMonth(months[i])+": "+fmt(inc[i]+(emiByMonth[months[i]]||0))+" in, "+fmt(exp[i])+" out";}})
   ));
 
   // Net savings chart
   root.appendChild(el("div",{className:"card"},
-    el("div",{className:"viz-title"},"Monthly Savings"),
+    el("div",{className:"viz-title"},"Monthly Savings"+(emiC>0?" (incl. Emilia)":"")),
     el("div",{className:"viz-sub"},"Above line = saved. Below = overspent."),
     barChart({months:months,width:W,
       series:[{name:"Saved",color:VIZ.inc,negColor:VIZ.neg,values:net}],
@@ -959,12 +981,13 @@ function renderTR(){
     var rows=[],cumSavings=0,maxBar=0;
     mMonths.forEach(function(m){
       var d=monthMap[m];
-      var e=moSmooth?(d.otherExp+avgRent):d.expenses;
-      var net2=d.income-e;
+      var e=moSmooth&&isRentMonth(m)?(d.otherExp+avgRent):d.expenses;
+      var mInc=d.income+(emiByMonth[m]||0);
+      var net2=mInc-e;
       cumSavings+=net2;
-      if(d.income>maxBar)maxBar=d.income;
+      if(mInc>maxBar)maxBar=mInc;
       if(e>maxBar)maxBar=e;
-      rows.push({month:m,income:d.income,expenses:e,net:net2,cum:cumSavings,rent:d.rent});
+      rows.push({month:m,income:mInc,expenses:e,net:net2,cum:cumSavings,rent:d.rent});
     });
     if(!maxBar)maxBar=1;
 
