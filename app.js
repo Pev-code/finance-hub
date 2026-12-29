@@ -10,7 +10,7 @@ var CATS = {
   "Healthcare":{icon:"\u{1F3E5}",color:"#14b8a6",kw:["Prime Medical","Pharmacy","Life Pharmacy"]},
   "Travel & Leisure":{icon:"✈️",color:"#a855f7",kw:["Emirates","Al badayer retreat","booking.com","Booking","Vox Cinemas","Entertainer","Al Maha","Al habtoor polo","Bluewaters","Volante Life","Friends av","Qlub friends"]},
   "Government & Admin":{icon:"\u{1F3DB}️",color:"#64748b",kw:["Smart Dubai Government","Expert Attestation"]},
-  "Savings Transfer":{icon:"\u{1F3E6}",color:"#0ea5e9",kw:["FlexiSavings","FlexiSaver","Colchon","Fixed Saving","Interactive Brokers","New house","to Flex","Flex to"]},
+  "Savings Transfer":{icon:"\u{1F3E6}",color:"#0ea5e9",kw:["FlexiSavings","FlexiSaver","Colchon","Fixed Saving","Interactive Brokers","New house","to Flex","Flex to","to Interest"]},
   "Family Transfer":{icon:"\u{1F468}‍\u{1F469}‍\u{1F467}",color:"#d946ef",kw:["Family account"]},
   "Interest & Cashback":{icon:"✨",color:"#10b981",kw:["Interest","Cashback reward"]},
   "Credit Card":{icon:"\u{1F4B3}",color:"#e879f9",kw:["Credit Repayment"]},
@@ -81,15 +81,17 @@ function remove(k){
 }
 
 function categorize(desc,type){
+  // Check keyword-based categories first so "Interest applied from Fixed Saving Space"
+  // matches Savings Transfer (via "Fixed Saving" keyword), not the Interest shortcut.
+  var dl=desc.toLowerCase();
+  for(var cat of Object.keys(CATS)){
+    if(cat==="Other"||cat==="Interest & Cashback") continue;
+    for(var kw of CATS[cat].kw){ if(dl.includes(kw.toLowerCase())) return cat; }
+  }
   if(type==="Interest"||desc.includes("Interest")) return "Interest & Cashback";
   if(type==="Cashback"||desc.includes("Cashback")) return "Interest & Cashback";
   if(type==="Salary Credit") return "Salary";
   if(type==="Fees") return "Fees";
-  var dl=desc.toLowerCase();
-  for(var cat of Object.keys(CATS)){
-    if(cat==="Other") continue;
-    for(var kw of CATS[cat].kw){ if(dl.includes(kw.toLowerCase())) return cat; }
-  }
   return "Other";
 }
 
