@@ -1141,6 +1141,6 @@ load(PK).then(function(p){if(p){privKw=p;applyPrivKw();}}).then(initCF).catch(fu
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
 if("serviceWorker" in navigator){
   window.addEventListener("load",function(){
-    navigator.serviceWorker.register("sw.js").then(function(reg){reg.update();}).catch(function(e){console.error("SW registration failed",e);});
+    navigator.serviceWorker.register("sw.js?v=14").then(function(reg){reg.update();}).catch(function(e){console.error("SW registration failed",e);});
   });
 }
