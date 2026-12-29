@@ -172,10 +172,16 @@ function saveRules(){save(RK,cfRules);}
 var cfData=null, cfOv={}, cfMonth=null, cfFilter="all", cfCatFilter=null, cfExpandedTx=null, cfBanner=null, cfBannerTimer=null;
 var cfShowAll=false; // show all transactions vs recent only
 var cfShowInfo=false;
+var OPR_KEY="finance-hub-offplatform-rent";
+var oprItems=[]; // off-platform rent: [{amount,from,to}]
 
 function initCF(){
   return load(RK).then(function(r){
     if(r)cfRules=r;
+    return load(OPR_KEY);
+  }).then(function(opr){
+    if(opr)oprItems=opr;
+    else{oprItems=[{amount:4250,from:"2026-01",to:"2026-05"}];save(OPR_KEY,oprItems);}
     return load(SK);
   }).then(function(saved){
     if(saved){cfData=saved.data||null;cfOv=saved.overrides||{};}
@@ -304,6 +310,20 @@ function avgRentAll(vd,useAcct){
     if(useAcct&&cfFilter==="joint"&&t.acct!=="Joint Current")return;
     tot-=t.amt;
     if(!firstRentMonth||t.month<firstRentMonth)firstRentMonth=t.month;
+  });
+  // Add off-platform rent (paid from other accounts)
+  oprItems.forEach(function(item){
+    var m=item.from;
+    while(m<=item.to){
+      if(m>=vd.rg.from&&m<=vd.rg.to){
+        tot+=item.amount;
+        if(!firstRentMonth||m<firstRentMonth)firstRentMonth=m;
+      }
+      // increment month
+      var y=parseInt(m.slice(0,4)),mo=parseInt(m.slice(5,7))+1;
+      if(mo>12){mo=1;y++;}
+      m=y+"-"+(mo<10?"0":"")+mo;
+    }
   });
   if(!firstRentMonth||!vd.months.length)return {avg:0,from:null};
   var rentMonths=vd.months.filter(function(m){return m>=firstRentMonth;});
@@ -1037,6 +1057,31 @@ function renderST(){
     pCard.appendChild(el("div",{style:{fontSize:"13px",color:"var(--fg2)",marginBottom:"12px"}},pkCount+" private keywords stored on this device"));
     root.appendChild(pCard);
   }
+
+  // Off-platform rent
+  var oprCard=el("div",{className:"card"});
+  oprCard.appendChild(el("div",{className:"card-title",style:{marginBottom:"8px"}},"Off-Platform Rent"));
+  oprCard.appendChild(el("div",{style:{fontSize:"13px",color:"var(--fg2)",marginBottom:"12px"}},"Rent paid from other accounts (included in rent smoothing)"));
+  oprItems.forEach(function(item,idx){
+    var row=el("div",{style:{display:"flex",alignItems:"center",gap:"8px",marginBottom:"8px",fontSize:"13px"}});
+    row.appendChild(el("span",{style:{flex:"1"}},item.amount+" AED/mo · "+item.from+" → "+item.to));
+    row.appendChild(el("button",{className:"btn-sm",style:{color:"var(--red)",padding:"4px 8px"},onclick:function(){
+      oprItems.splice(idx,1);save(OPR_KEY,oprItems);renderOV();renderST();
+    }},"✕"));
+    oprCard.appendChild(row);
+  });
+  var oprAdd=el("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",alignItems:"center"}});
+  var oprAmt=el("input",{type:"number",placeholder:"Amount",style:{width:"80px",padding:"6px",borderRadius:"8px",border:"1px solid var(--border)",background:"var(--bg2)",color:"var(--fg)",fontSize:"13px"}});
+  var oprFrom=el("input",{type:"month",style:{padding:"6px",borderRadius:"8px",border:"1px solid var(--border)",background:"var(--bg2)",color:"var(--fg)",fontSize:"13px"}});
+  var oprTo=el("input",{type:"month",style:{padding:"6px",borderRadius:"8px",border:"1px solid var(--border)",background:"var(--bg2)",color:"var(--fg)",fontSize:"13px"}});
+  var oprBtn=el("button",{className:"btn-sm",style:{padding:"6px 12px"},onclick:function(){
+    var a=parseFloat(oprAmt.value),f=oprFrom.value,t=oprTo.value;
+    if(!a||!f||!t||f>t){alert("Fill amount, from and to month");return;}
+    oprItems.push({amount:a,from:f,to:t});save(OPR_KEY,oprItems);renderOV();renderST();
+  }},"Add");
+  oprAdd.appendChild(oprAmt);oprAdd.appendChild(oprFrom);oprAdd.appendChild(oprTo);oprAdd.appendChild(oprBtn);
+  oprCard.appendChild(oprAdd);
+  root.appendChild(oprCard);
 
   // About
   var aCard=el("div",{className:"card"});

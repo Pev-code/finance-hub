@@ -558,12 +558,12 @@ input, select { font-family: inherit; -webkit-user-select: text; user-select: te
 <script>
 // One-time cache nuke — remove after confirmed working
 if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(regs){
-  var old=regs.filter(function(r){return !r.active||r.active.scriptURL.indexOf('v=15')<0;});
+  var old=regs.filter(function(r){return !r.active||r.active.scriptURL.indexOf('v=16')<0;});
   if(old.length){Promise.all(old.map(function(r){return r.unregister();})).then(function(){
     caches.keys().then(function(ks){return Promise.all(ks.map(function(k){return caches.delete(k);}));}).then(function(){location.reload();});
   });}
 });}
 </script>
-<script src="app.js?v=15"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>
