@@ -941,6 +941,20 @@ function renderTR(){
       readout:function(i){return fmtMonth(months[i])+": "+(net[i]>=0?"saved ":"overspent ")+fmt(Math.abs(net[i]));}})
   ));
 
+  // Emilia's contributions chart (All view only)
+  if(emiC>0){
+    var emiVals=months.map(function(m){return emiByMonth[m]||0;});
+    var emiAvg=emiC/n;
+    root.appendChild(el("div",{className:"card"},
+      el("div",{className:"viz-title"},"Emilia's Contributions"),
+      el("div",{className:"viz-sub"},"Partner contributions toward shared expenses."),
+      barChart({months:months,width:W,
+        series:[{name:"Emilia",color:"#a855f7",values:emiVals}],
+        idle:"Avg: "+fmt(emiAvg)+"/mo · Total: "+fmt(emiC),
+        readout:function(i){return fmtMonth(months[i])+": "+fmt(emiVals[i]);}})
+    ));
+  }
+
   // Category sparklines
   var tiles=el("div",{className:"tiles"});
   cats.slice(0,8).forEach(function(c){
